@@ -28,9 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - "No series" answers (HTTP 404) as empty frames; a hint in place of the HTML
   page the service sends for a malformed query (HTTP 400); a start in the
   future short-circuits to an empty frame.
-- Incremental CSV updates (long or tidy) driven by `updatedAfter` from the
-  file's modification time: upserts on series key and date (the dimensions
-  and date in the tidy shape) and removal of deleted observations.
+- Incremental CSV updates (long or tidy) that re-fetch a look-back window
+  (`lookback_days`, 730 by default, before the earliest of the series' last
+  stored dates) and upsert on series key and date (the dimensions and date in
+  the tidy shape); with an explicit `updated_after`, an `updatedAfter` delta
+  that also removes deleted observations. The file's modification time is
+  never used.
 - On-disk cache (6 h), client-side throttle, retries with back-off; answers
   decoded as UTF-8.
 - python-fire CLI (`ecb-api`) with `dataflows`, `dimensions`, `codes`,

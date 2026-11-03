@@ -13,9 +13,7 @@ import builtins
 import datetime as dt
 import json
 import logging
-import os
 import sys
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -704,35 +702,107 @@ def test_new_observations(client: EcbClient, fake: FakeEcb, tmp_path: Path) -> N
         client.new_observations(stored, "EXR", key, wide=True)
 
 
-def _age(path: Path, days: float) -> None:
-    """Set a file's modification time ``days`` into the past."""
-    stamp = time.time() - days * 86400
-    os.utime(path, (stamp, stamp))
+def _no_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any write of an extract fail, to prove a file is left alone."""
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Path:
+        msg = "the file should not be rewritten"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(core, "write_frame", refuse)
 
 
 @pytest.mark.parametrize("tidy", [False, True])
-def test_update_csv_cycle(
-    client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
+def test_update_csv_lookback(
+    client: EcbClient,
+    fake: FakeEcb,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    tidy: bool,
 ) -> None:
-    """Create, no-op, revise, delete."""
+    """Create, then re-fetch a look-back window: no-op, then an old revision."""
     path = tmp_path / "usd.csv"
     key = "D.USD.EUR.SP00.A"
     first = client.update_csv(path, "EXR", key, start="2026-10", tidy=tidy)
     assert len(first) == 3
     assert "updatedAfter" not in fake.data_calls()[-1][1]
-    _age(path, 3)
-    mtime = path.stat().st_mtime
-    # The delta answer holds the same values: nothing to do, file untouched.
-    assert client.update_csv(path, "EXR", key, start="2026-10", tidy=tidy).empty
+    before = path.read_bytes()
+    # Unchanged answer: nothing to do, the file is not rewritten.
+    with monkeypatch.context() as patch:
+        _no_writes(patch)
+        assert client.update_csv(path, "EXR", key, tidy=tidy).empty
     asked = fake.data_calls()[-1][1]
-    assert asked["startPeriod"] == "2026-10"
-    since = pd.Timestamp(asked["updatedAfter"])
-    expected = pd.Timestamp(mtime, unit="s", tz="UTC") - pd.Timedelta(days=1)
-    assert abs(since - expected) < pd.Timedelta(seconds=2)
-    assert path.stat().st_mtime == mtime
+    assert asked["startPeriod"] == "2024-11-03"  # 2026-11-03 less 730 days
+    assert "updatedAfter" not in asked
+    assert path.read_bytes() == before
+    # The file was just written (a fresh modification time), yet a revision of
+    # its oldest observation is still picked up.
+    path.touch()
+    path_key = "data/EXR/D.USD.EUR.SP00.A"
+    fake.answers[path_key] = fake.answers[path_key].replace(",1.1172,", ",1.1000,")
+    delta = client.update_csv(path, "EXR", key, tidy=tidy)
+    value = "value" if tidy else "obs_value"
+    assert delta[value].tolist() == [1.1]
+    assert delta["date"].tolist() == [pd.Timestamp("2026-10-30")]
+    stored = pd.read_csv(path, dtype=str)
+    assert stored["date"].str[:10].tolist() == [
+        "2026-10-30",
+        "2026-11-02",
+        "2026-11-03",
+    ]
+    assert stored[value].tolist() == ["1.1", "1.1216", "1.1179"]
+
+
+def test_update_csv_lookback_options(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """An explicit start wins; lookback_days sets the margin."""
+    path = tmp_path / "usd.csv"
+    key = "D.USD.EUR.SP00.A"
+    client.update_csv(path, "EXR", key)
+    client.update_csv(path, "EXR", key, start="2026-10")
+    assert fake.data_calls()[-1][1]["startPeriod"] == "2026-10"
+    client.update_csv(path, "EXR", key, lookback_days=3)
+    assert fake.data_calls()[-1][1]["startPeriod"] == "2026-10-31"
+    with pytest.raises(ValueError, match="lookback_days must be zero or more"):
+        client.update_csv(path, "EXR", key, lookback_days=-1)
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_lookback_from_earliest_series(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
+) -> None:
+    """The window starts before the series whose data end first."""
+    path = tmp_path / "fx.csv"
+    key = "Q+A.USD+JPY.EUR.SP00.A"
+    client.update_csv(path, "EXR", key, tidy=tidy)
+    client.update_csv(path, "EXR", key, tidy=tidy, lookback_days=0)
+    # Annual series end at 2025 (2025-01-01), quarterly ones at 2025-Q4.
+    assert fake.data_calls()[-1][1]["startPeriod"] == "2025-01-01"
+
+
+def test_lookback_start_without_dates(tmp_path: Path) -> None:
+    """A stored header without rows gives no start."""
+    path = tmp_path / "empty.csv"
+    path.write_text("key,date,obs_value\n", "utf-8")
+    assert core._lookback_start(path, 730, tidy=False) is None
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_updated_after_revises_and_deletes(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
+) -> None:
+    """An explicit updated_after fetches the delta and applies deletions."""
+    path = tmp_path / "usd.csv"
+    key = "D.USD.EUR.SP00.A"
+    client.update_csv(path, "EXR", key, tidy=tidy)
     # A revision of 2026-11-03 and a deletion of 2026-11-02.
     fake.updated = _with_delete(fake.updated).replace(",1.1179,", ",1.2000,")
-    delta = client.update_csv(path, "EXR", key, tidy=tidy)
+    delta = client.update_csv(path, "EXR", key, updated_after="2026-11-01", tidy=tidy)
+    asked = fake.data_calls()[-1][1]
+    assert asked["updatedAfter"] == "2026-11-01T00:00:00+00:00"
+    assert "startPeriod" not in asked
     value = "value" if tidy else "obs_value"
     assert delta[value].tolist() == [1.2]
     stored = pd.read_csv(path, dtype=str)
@@ -744,7 +814,7 @@ def test_update_csv_cycle(
 def test_update_csv_only_deletions(
     client: EcbClient, fake: FakeEcb, tmp_path: Path
 ) -> None:
-    """An answer with nothing but deletions removes rows."""
+    """A delta with nothing but deletions removes rows."""
     path = tmp_path / "usd.csv"
     client.update_csv(path, "EXR", "D.USD.EUR.SP00.A")
     lines = _with_delete(fake.updated).splitlines()
@@ -756,13 +826,20 @@ def test_update_csv_only_deletions(
 
 
 def test_update_csv_nothing_changed(
-    client: EcbClient, fake: FakeEcb, tmp_path: Path
+    client: EcbClient,
+    fake: FakeEcb,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No series in the delta leaves the file alone; nothing at all writes nothing."""
+    """An empty delta leaves the file alone; nothing at all writes nothing."""
     path = tmp_path / "usd.csv"
     client.update_csv(path, "EXR", "D.USD.EUR.SP00.A")
     fake.updated = ""
-    assert client.update_csv(path, "EXR", "D.USD.EUR.SP00.A").empty
+    with monkeypatch.context() as patch:
+        _no_writes(patch)
+        assert client.update_csv(
+            path, "EXR", "D.USD.EUR.SP00.A", updated_after="2026-11-01"
+        ).empty
     assert client.update_csv(tmp_path / "none.csv", "EXR", "D.XXX.EUR.SP00.A").empty
     assert not (tmp_path / "none.csv").exists()
 
@@ -771,8 +848,14 @@ def test_update_csv_shape_mismatch(client: EcbClient, tmp_path: Path) -> None:
     """A tidy file is not updated as a long one, nor the other way round."""
     path = tmp_path / "usd.csv"
     client.update_csv(path, "EXR", "D.USD.EUR.SP00.A", tidy=True)
-    with pytest.raises(ValueError, match="no 'obs_value' column; is it a long extract"):
-        client.update_csv(path, "EXR", "D.USD.EUR.SP00.A", updated_after="2026-11-01")
+    for since in (None, "2026-11-01"):
+        with pytest.raises(
+            ValueError, match="no 'obs_value' column; is it a long extract"
+        ):
+            client.update_csv(path, "EXR", "D.USD.EUR.SP00.A", updated_after=since)
+    client.update_csv(tmp_path / "long.csv", "EXR", "D.USD.EUR.SP00.A")
+    with pytest.raises(ValueError, match="no 'value' column; is it a tidy extract"):
+        client.update_csv(tmp_path / "long.csv", "EXR", "D.USD.EUR.SP00.A", tidy=True)
     with pytest.raises(ValueError, match="not wide=True"):
         client.update_csv(path, "EXR", "D.USD.EUR.SP00.A", wide=True)
 
@@ -865,6 +948,20 @@ def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
     status = fire.Fire(cli, command=[*command, "--updated-after", "2026-11-01"])
     assert status.startswith("Wrote 0 new/revised rows")
     assert fake.data_calls()[-1][1]["updatedAfter"] == "2026-11-01T00:00:00+00:00"
+    plain = [
+        "update-csv",
+        "usd.csv",
+        "EXR",
+        "D.USD.EUR.SP00.A",
+        "--lookback-days",
+        "3",
+        "--tidy",
+    ]
+    assert fire.Fire(cli, command=plain).startswith("Wrote 0 new/revised rows")
+    assert fake.data_calls()[-1][1] == {
+        "format": "csvdata",
+        "startPeriod": "2026-10-31",
+    }
 
 
 def test_dims_parsing() -> None:

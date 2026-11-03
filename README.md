@@ -34,8 +34,9 @@ the service's habits for you:
   `unit`), plus polars output.
 - Treats "no series matched" as an empty frame. It replaces the service's
   unhelpful answer to a malformed query with a hint.
-- Exports to CSV/Excel/Parquet/JSON. It keeps a CSV current with the
-  service's `updatedAfter` deltas, including revisions and deletions.
+- Exports to CSV/Excel/Parquet/JSON. It keeps a CSV current by re-fetching
+  a two-year look-back window, or the service's `updatedAfter` delta
+  (which includes deletions).
 - Caches raw answers on disk (6 h), throttles requests and retries throttled
   or failed calls.
 
@@ -205,12 +206,21 @@ returns a `polars.DataFrame` in any shape.
 `update_csv(path, flow, key, ...)` keeps a CSV of the long or tidy shape.
 
 - The first run writes the full extract (from `start`, if given).
-- Later runs ask the ECB only for what changed after the file was last
-  written. The file's modification time, less a day of margin, goes out as
-  `updatedAfter`; pass `updated_after=` to choose the time yourself.
+- Later runs re-fetch a look-back window. It starts `lookback_days` (730 by
+  default) before the earliest of the series' last stored dates, so a series
+  that lags the others is re-read too. Two years covers the revisions the ECB
+  makes to monthly and quarterly data (HICP, MFI rates, balance of payments);
+  for a daily series it is about 500 rows per series. Pass `start` to choose
+  the window yourself, or a larger `lookback_days` for older revisions.
 - Rows are upserted on the series key and date (in the tidy shape, the
-  dimensions and date). Observations the ECB reports as deleted are removed.
-  A file with nothing to change is left untouched.
+  dimensions and date). A file with nothing to change is left untouched.
+- With `updated_after=...` a run instead asks the ECB only for what changed
+  after that time (`updatedAfter`) and also removes the observations the ECB
+  reports as deleted. A plain re-fetch cannot see deletions.
+
+The window is anchored on the stored data, not on the file's modification
+time, so a copied, restored or checked-out file still picks up every revision
+in the window.
 
 It returns only the new or revised rows. Use the same key and filters on every
 run. `new_observations(existing, flow, key, ...)` returns that delta for a
@@ -218,6 +228,7 @@ DataFrame or CSV path without writing anything.
 
 ```python
 ecb.update_csv("fx.csv", "EXR", "D.USD+JPY+GBP.EUR.SP00.A", start="1999")
+ecb.update_csv("fx.csv", "EXR", "D.USD+JPY+GBP.EUR.SP00.A", updated_after="2026-11-01")
 delta = ecb.new_observations(
     "fx.csv", "EXR", "D.USD+JPY+GBP.EUR.SP00.A", start="2026-10"
 )
@@ -276,6 +287,8 @@ uv run ecb-api series EXR M..EUR.SP00.A --last-n 1 --no-attributes
 uv run ecb-api info EXR M..EUR.SP00.A
 
 uv run ecb-api update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --start 2000 --tidy
+uv run ecb-api update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --tidy --lookback-days 1095
+uv run ecb-api update-csv usd.csv EXR D.USD.EUR.SP00.A --updated-after 2026-11-01
 ```
 
 `--dims` takes `DIMENSION=CODE` pairs separated by `;`. Printed long frames

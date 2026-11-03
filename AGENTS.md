@@ -53,7 +53,8 @@ What stays here:
 - the structure-message (SDMX-ML) parser;
 - the `csvdata` reader and typing (`_typed`);
 - the wide and tidy reshapes and the unit label (`_unit_label`);
-- the `updatedAfter`-driven update with deletions;
+- the incremental update: a look-back re-fetch by default (`_lookback_start`,
+  `_LOOKBACK_DAYS`), or an explicit `updatedAfter` delta with deletions;
 - the ECB error messages and the CLI commands.
 
 ## Setup
@@ -187,6 +188,22 @@ Checked live in November 2026 with small, sequential requests.
   `Delete`). A timestamp after the last change gives the 404 "no series".
 - `includeHistory=true` changed nothing in `csvdata`: there are no version
   columns. It is not exposed.
+- A day bound works at every frequency, but a period that starts before it
+  is left out: `startPeriod=2026-08-15` on a monthly series starts at
+  2026-09, and `2025-11-20` on a quarterly one at 2026-Q1.
+
+### Incremental updates
+
+- `update_csv` re-fetches by default from `lookback_days` (730) before the
+  earliest of the series' last stored dates. The margin absorbs the excluded
+  partial period above. Two years covers the ECB's usual revisions of monthly
+  and quarterly data, and costs about 500 rows per daily series.
+- It never uses the file's modification time. A copy, restore, checkout,
+  sync or hand edit resets that time and would hide revisions.
+- `updatedAfter` runs only when the caller passes `updated_after`. Only that
+  path sees `Delete` actions, so only it removes rows; a plain re-fetch has
+  no `ACTION` column.
+- An explicit `start` replaces the look-back.
 
 ### Errors
 
@@ -237,7 +254,8 @@ Keep live exploration small and polite: a few filtered requests
   test (autouse `fake_home`), so no test touches the real `~/.cache`.
 - Feed the fake service in `tests/test_pyecb.py` (`FakeEcb.request`, which
   routes paths to fixtures, answers `updatedAfter` with the delta fixture
-  and treats unknown data paths as "no series") by monkeypatching
+  and treats unknown data paths as "no series"; it ignores `startPeriod`, so
+  assert on the parameters sent) by monkeypatching
   `EcbClient._request` (the `client` fixture), or pass a `FakeSession`.
 - New fixtures: trim live answers to a few rows; keep them small.
 - CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.

@@ -24,8 +24,9 @@ This module hides that behind a small, typed client. :class:`EcbClient`:
     with the other wrappers (``tidy=True``),
   * describes matching series without their observations
     (:meth:`~EcbClient.series_info`),
-  * writes CSV/Excel/Parquet/JSON and keeps a CSV current with ``updatedAfter``
-    deltas and upserts (:meth:`~EcbClient.update_csv`),
+  * writes CSV/Excel/Parquet/JSON and keeps a CSV current by re-fetching a
+    look-back window, or an ``updatedAfter`` delta, and upserting
+    (:meth:`~EcbClient.update_csv`),
   * caches raw answers on disk so repeat calls are cheap.
 
 The module also defines a small :class:`_Cli` facade that `python-fire
@@ -123,6 +124,12 @@ _ACTION = "action"
 
 # The tidy shape's compared columns.
 _TIDY_VALUES = ("value", "unit")
+
+# Days re-fetched before the earliest last stored date on an update: the ECB
+# revises monthly and quarterly series (HICP, MFI rates, balance of payments)
+# over the following year or two, and two years of a daily series is only
+# about 500 rows per series.
+_LOOKBACK_DAYS = 730
 
 # The SDMX action of an observation deleted since ``updatedAfter``.
 _DELETE = "Delete"
@@ -1427,26 +1434,34 @@ class EcbClient:
         key: KeySpec = None,
         *,
         updated_after: str | dt.date | None = None,
+        lookback_days: int = _LOOKBACK_DAYS,
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Incrementally update a CSV with new, revised and deleted observations.
+        Incrementally update a CSV with new and revised observations.
 
-        On the first run the full extract is written. Later runs ask the ECB
-        only for what changed since the file was last written (its
-        modification time, less a day of margin, as ``updatedAfter``), then
-        upsert on the key (series key and date; in the tidy shape the
-        dimensions and date): new rows are appended, changed values overwrite
-        stale ones, observations the ECB has deleted are removed, and stored
-        history is kept. An unchanged file is left untouched. Use the same key
-        and filters on every run.
+        On the first run the full extract is written. Later runs re-fetch a
+        look-back window: from ``lookback_days`` (730 by default) before the
+        earliest of the series' last stored dates, so every series is
+        re-read over the stretch where the ECB still revises monthly and
+        quarterly data. The rows are upserted on the key (series key and
+        date; in the tidy shape the dimensions and date): new rows are
+        appended, changed values overwrite stale ones, and stored history
+        is kept. An unchanged file is left untouched. An explicit ``start``
+        replaces the look-back. Use the same key and filters on every run.
+
+        With ``updated_after`` the run asks the ECB instead for what changed
+        after that time (``updatedAfter``), and also removes the observations
+        the ECB reports as deleted; a plain re-fetch cannot see deletions.
 
         Args:
             path (str | Path): CSV to create or update in place.
             flow (str): The dataflow id.
             key (KeySpec): The key.
-            updated_after (str | dt.date | None): Fetch changes after this time
-                instead of after the file's modification time.
+            updated_after (str | dt.date | None): Fetch only the changes after
+                this time, deletions included, instead of the look-back window.
+            lookback_days (int): Days re-fetched before the earliest of the
+                series' last stored dates.
             **kwargs (Any): Further :meth:`series` arguments (``start``,
                 ``end``, ``tidy``, ...); not ``wide``.
 
@@ -1459,11 +1474,8 @@ class EcbClient:
         _no_wide(kwargs)
         options = {k: v for k, v in kwargs.items() if k not in {"tidy", "as_polars"}}
         stored = path.exists() and path.stat().st_size > 0
-        if updated_after is None and stored:
-            written = dt.datetime.fromtimestamp(
-                path.stat().st_mtime, tz=dt.timezone.utc
-            )
-            updated_after = written - dt.timedelta(days=1)
+        if stored and updated_after is None and options.get("start") is None:
+            options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
         long = self.series(flow, key, updated_after=updated_after, **options)
         live = _live(long).drop(columns=_ACTION, errors="ignore")
         deleted = _deleted(long)
@@ -1477,6 +1489,41 @@ class EcbClient:
             _log.info("Created %s with %d rows", path, len(fresh))
             return fresh
         return _apply_update(path, fresh, gone, tidy=tidy)
+
+
+def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
+    """
+    Return where a look-back re-fetch of a stored extract starts.
+
+    Each series' last stored date is found (by ``key`` in the long shape, by
+    the dimensions in the tidy one); the earliest of them, less ``days``, is
+    the start, so a series that lags the others is re-read too.
+
+    Args:
+        path (Path): The stored CSV (it exists and is not empty).
+        days (int): The look-back in days.
+        tidy (bool): Whether the extract is in the tidy shape.
+
+    Returns:
+        dt.date | None: The start, or ``None`` when no dates are stored.
+
+    Raises:
+        ValueError: If ``days`` is negative.
+    """
+    if days < 0:
+        msg = f"lookback_days must be zero or more, got {days!r}."
+        raise ValueError(msg)
+    stored = _checked(pd.read_csv(path, dtype=str), path, tidy=tidy)
+    series = (
+        [c for c in stored.columns if c not in {_DATE, *_TIDY_VALUES}]
+        if tidy
+        else [_KEY]
+    )
+    dates = pd.to_datetime(stored[_DATE], format="ISO8601")
+    last = dates.groupby([stored[c].fillna("") for c in series]).max().dropna()
+    if last.empty:
+        return None
+    return (last.min() - pd.Timedelta(days=days)).date()
 
 
 def _apply_update(
@@ -1905,6 +1952,7 @@ class _Cli:
         end: str | None = None,
         dims: str | None = None,
         updated_after: str | None = None,
+        lookback_days: int = _LOOKBACK_DAYS,
         *,
         tidy: bool = False,
     ) -> str:
@@ -1918,8 +1966,10 @@ class _Cli:
             start (str | None): Inclusive first period.
             end (str | None): Inclusive last period.
             dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
-            updated_after (str | None): Changes after this timestamp, instead
-                of after the file's modification time.
+            updated_after (str | None): Fetch only the changes after this
+                timestamp (deletions included) instead of the look-back window.
+            lookback_days (int): Days re-fetched before the earliest of the
+                series' last stored dates.
             tidy (bool): Keep the CSV in the tidy long shape.
 
         Returns:
@@ -1928,7 +1978,8 @@ class _Cli:
         path = resolve_out(path)
         changed = self._ecb.update_csv(
             path, flow, _dims(dims) if dims else key, start=as_text(start),
-            end=as_text(end), updated_after=as_text(updated_after), tidy=tidy,
+            end=as_text(end), updated_after=as_text(updated_after),
+            lookback_days=lookback_days, tidy=tidy,
         )  # fmt: skip
         return f"Wrote {len(changed):,} new/revised rows -> {path}"
 
