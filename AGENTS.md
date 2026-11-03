@@ -1,0 +1,277 @@
+# Agent guide
+
+Instructions for AI coding agents working in this repository. Human contributors
+may find it useful too.
+
+## What this is
+
+`ecb-api` is a small, typed Python wrapper for the ECB Data Portal, the
+European Central Bank's SDMX 2.1 REST web service
+(`https://data-api.ecb.europa.eu/service`). It covers exchange rates, key and
+market interest rates, HICP inflation, money, banking, balance of payments and
+the other ECB dataflows. The import package is `pyecb`. It mirrors the design
+of [`eia-api`](https://github.com/hmorao95/eia-api) and
+[`cftc-cot-api`](https://github.com/hmorao95/cftc-cot-api): one client class
+(`EcbClient`), typed pandas DataFrames with an opt-in tidy shape and polars
+output, CSV/Excel/Parquet/JSON export, incremental CSV updates, an on-disk
+cache and a python-fire CLI.
+
+Layout:
+
+- `src/pyecb/`: the package (`core.py` is the whole implementation;
+  `__init__.py` re-exports; `__main__.py` enables `python -m`).
+- `tests/`: network-mocked pytest suite, plus one test marked `live`.
+  `tests/fixtures/` holds small answers trimmed from the live service:
+  - `csvdata` answers at every frequency (daily, business daily, weekly,
+    monthly, quarterly and annual, half-yearly), plus a wildcard, an
+    `updatedAfter` delta and a `detail=nodata` listing;
+  - the dataflow list;
+  - the EXR structure with its children and with its descendants (code lists
+    cut to a few codes);
+  - two 404 bodies.
+- `docs/`: Sphinx site (the Docs workflow builds it; Pages deploys only once
+  the repo is public).
+- `outputs/`: default destination for CLI extracts (contents gitignored).
+
+Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
+pinned by git tag in `pyproject.toml`. It provides:
+
+- the package logger and the CLI log handlers;
+- the `DEFAULT_CACHE_DIR` sentinel and the disk cache;
+- retries, the throttle and the User-Agent;
+- the tidy frame and polars conversion;
+- the incremental helpers (`read_existing`, `select_new`, `upsert`,
+  `key_strings`);
+- the file writer, the Fire helpers and the `main()` runner.
+
+Fix shared bugs there, release a tag, then bump the pin here.
+
+What stays here:
+
+- the period-label parser (`parse_period`) and the bound and timestamp checks;
+- key building (`build_key`) and key/flow validation;
+- the structure-message (SDMX-ML) parser;
+- the `csvdata` reader and typing (`_typed`);
+- the wide and tidy reshapes and the unit label (`_unit_label`);
+- the incremental update: a look-back re-fetch by default (`_lookback_start`,
+  `_LOOKBACK_DAYS`), or an explicit `updatedAfter` delta with deletions;
+- the ECB error messages and the CLI commands.
+
+## Setup
+
+```bash
+uv sync
+uv run ecb-api --help
+```
+
+No API key is needed, and the test suite needs no network.
+
+## Quality gate (must pass before every commit)
+
+CI runs exactly these; run them locally first:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run codespell src tests README.md CHANGELOG.md
+uv run deptry src
+uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 95%
+uv run mypy                                             # strict
+uv run ty check
+uv run pytest                                           # also checks pyproject == CITATION
+uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+```
+
+`uv run pytest` also enforces test coverage >= 95% (`fail_under` in
+`[tool.coverage.report]`). CI runs the checks on Python 3.10 and the docs
+build on 3.12.
+
+`uv run pytest -m live` runs one smoke test against the real API; CI does not.
+
+Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
+wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
+
+On Windows with Python 3.10, an editable install breaks on the non-ASCII
+character in the project path; test 3.10 in a separate environment with
+`PYTHONPATH=src`, e.g.
+`UV_PROJECT_ENVIRONMENT=$LOCALAPPDATA/Temp/ecb-api310 PYTHONPATH=src uv run -p 3.10 pytest`.
+
+## The API, as found
+
+Checked live in November 2026 with small, sequential requests.
+
+### Endpoints and formats
+
+- **Data:** `data/{flowRef}/{key}`. `flowRef` is `EXR` or `ECB,EXR,1.0`.
+- **Data parameters:**
+  - `format=csvdata` is the format used here: one row per observation, with
+    `KEY`, the dimensions, `TIME_PERIOD`, `OBS_VALUE`, then every attribute.
+    The other formats are `jsondata` and `structurespecificdata`/`genericdata`
+    (XML, the default).
+  - `startPeriod` and `endPeriod`.
+  - `updatedAfter`: an ISO timestamp with offset.
+  - `firstNObservations` and `lastNObservations`.
+  - `detail`: `full` (the default), `dataonly`, `serieskeysonly` or `nodata`.
+  - `includeHistory`.
+- **Structure:** messages are SDMX-ML 2.1 XML only. Any JSON `Accept` header
+  gets a 406, and `format=structurejson` is ignored.
+  - `dataflow/ECB` lists the 105 dataflows (40 kB).
+  - `dataflow/ECB/{id}/latest?references=children` is the dataflow plus its
+    DSD (27 kB for EXR); the client uses it to build keys.
+  - `?references=descendants` adds the code lists and concept scheme (480 kB
+    for EXR); the client uses it for `dimensions` and `codes`.
+  - The code lists belong to the DSD and are not constrained to the
+    dataflow.
+- **Parsing the DSD:** take only the `str:Dimension` elements under
+  `str:DimensionList`; the same tag also appears inside attribute
+  relationships. `TIME_PERIOD` is a `str:TimeDimension`.
+- **Content-Type:** `text/csv` and the structure XML come without a charset,
+  so requests would assume ISO-8859-1. The client decodes the bytes as UTF-8.
+- **Compression:** `Accept-Encoding: gzip` was ignored on answers of 5 kB and
+  100 kB, which came back uncompressed and chunked. The docs show gzip with
+  curl, but the CDN did not apply it.
+
+### Keys and codes
+
+- Keys are case-sensitive: `exr/d.usd.eur.sp00.a` finds nothing (404), and
+  the ECB's codes are upper case (none lower case in EXR's 11 code lists, about 2,000
+  codes), so keys and flows are upper-cased.
+- An empty key part is a wildcard (`M..EUR.SP00.A`), and `+` joins
+  alternatives. Long runs of dots are fine (`X...........Z` works).
+- **The number of dimensions in the key must match the DSD exactly.** Too few
+  or too many give a 400.
+- Codes keep their leading zeros (`ICP_ITEM=000000`). `NA` is a real code
+  (Namibia), so only empty cells are read as missing.
+- `KEY` in `csvdata` is `FLOW.dim1.dim2...`, so the number of dimensions is
+  the number of dots, which also holds for `detail=nodata` (no `TIME_PERIOD`
+  column).
+
+### Periods
+
+| Frequency | `TIME_PERIOD` label | Period start |
+|---|---|---|
+| `A` | `2025` | 1 January |
+| `H` | `2026-S1` | 1 January or 1 July |
+| `Q` | `2025-Q3` | first day of the quarter |
+| `M` | `2025-12` | first day of the month |
+| `W` | `2026-W43` | Monday of the ISO week |
+| `D`, `B` | `2026-11-03` | the day |
+
+- `startPeriod`/`endPeriod` take the same syntax. A coarse bound covers its
+  period: `endPeriod=2025` returned 2025-Q4.
+- **A `startPeriod` after today (even tomorrow) gives a 400.** The client
+  returns an empty frame without asking.
+- A start after the last observation but not in the future gives 200 with an
+  empty body. So does an end before the first observation.
+
+### Attributes and units
+
+- The attributes vary by DSD: HICP has `CONF_STATUS` and `COMMENT_OBS` where
+  EXR has `OBS_CONF` and `OBS_COM`.
+- Common attributes:
+  - `UNIT`: a code from `CL_UNIT`, such as `USD`, `EUR`, `PCPA` (percent per
+    annum) or `PCCH` (percentage change);
+  - `UNIT_MULT`: a power of ten, such as `6` for millions (ILM weekly balance
+    sheet in EUR millions);
+  - `DECIMALS`, `TITLE`, `TITLE_COMPL`, `OBS_STATUS` (`A` normal, `E`
+    estimated, ...), `TIME_FORMAT` (`P1D`, `P1M`, `P7D`).
+- The tidy `unit` is `UNIT`, with the `UNIT_MULT` word appended when it is not
+  0 (`EUR millions`). The values are never scaled.
+- `OBS_COM` can hold long quoted text with commas. The ICP dataflow's
+  November 2025 comment announces its replacement by `HICP` in February 2026.
+  `ICP` stops at 2025-12; `HICP` (DSD `ECB_ICP3`, with a `DATA_PROVIDER`
+  dimension, `4D0` for the euro area) continues it.
+
+### Deltas
+
+- `updatedAfter` adds an `ACTION` column (`Replace`; SDMX also defines
+  `Delete`). A timestamp after the last change gives the 404 "no series".
+- `includeHistory=true` changed nothing in `csvdata`: there are no version
+  columns. It is not exposed.
+- A day bound works at every frequency, but a period that starts before it
+  is left out: `startPeriod=2026-08-15` on a monthly series starts at
+  2026-09, and `2025-11-20` on a quarterly one at 2026-Q1.
+
+### Incremental updates
+
+- `update_csv` re-fetches by default from `lookback_days` (730) before the
+  earliest of the series' last stored dates. The margin absorbs the excluded
+  partial period above. Two years covers the ECB's usual revisions of monthly
+  and quarterly data, and costs about 500 rows per daily series.
+- It never uses the file's modification time. A copy, restore, checkout,
+  sync or hand edit resets that time and would hide revisions.
+- `updatedAfter` runs only when the caller passes `updated_after`. Only that
+  path sees `Delete` actions, so only it removes rows; a plain re-fetch has
+  no `ACTION` column.
+- An explicit `start` replaces the look-back.
+
+### Errors
+
+- Errors other than 400 are `application/problem+json`:
+  `{"type", "title", "status", "detail", "instance"}`.
+  - **404, no series matched:** a valid flow with an unknown code, or nothing
+    matching. The detail is "No Series was returned for the query:" followed
+    by the whole query as XML, which is cut. The client turns this 404 into
+    an empty frame and does not cache it.
+  - **404, unknown dataflow:** the detail is "No results found." This one is
+    raised.
+  - **406:** an unsupported representation.
+- **400 is an HTML page** from the CDN (myracloud), "Your access has been
+  blocked due to security concerns". It covers a wrong number of key
+  dimensions, a bad period or a future start. Access is not actually blocked:
+  the next request works. The client replaces the page with a hint.
+- The status-codes page also lists 304 (with `If-Modified-Since`), 500, 501
+  (an unimplemented SDMX feature) and 503.
+- Limits: none documented and none hit. A wildcard over 44 monthly EXR
+  series came back in one answer; there is no paging.
+- The help pages at `data.ecb.europa.eu/help/api/...` answered one fetch
+  with a 503 and the next with a 200.
+
+Keep live exploration small and polite: a few filtered requests
+(`lastNObservations`, narrow keys), one at a time.
+
+## Conventions
+
+- **Docstrings**: Google style with typed `Args:` / `Returns:` / `Raises:`;
+  `interrogate` and the ruff `D`/`DOC` rules enforce this.
+- **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
+- **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff `EM`).
+- **HTTP**: every request goes through the single `EcbClient._request` choke
+  point. It handles caching, retries, UTF-8 decoding, the "no series" 404
+  (`missing_ok`) and ECB error messages. Tests mock that method (or put a
+  fake session underneath); never hit the network in the default test run.
+- **XML**: structure messages are parsed with the standard library
+  (`_xml`); the ignore comments there explain why that is safe.
+- **Cache**: `cache_dir` defaults to the `DEFAULT_CACHE_DIR` sentinel, which
+  the constructor resolves to `~/.cache/pyecb`; `cache_dir=None` (or `""`)
+  means no on-disk cache. Never resolve the home directory at import.
+- **Imports**: this package never imports fire directly; wrapkit's CLI helpers
+  import it lazily.
+
+## Tests
+
+- `tests/conftest.py` points `Path.home` at a temporary directory for every
+  test (autouse `fake_home`), so no test touches the real `~/.cache`.
+- Feed the fake service in `tests/test_pyecb.py` (`FakeEcb.request`, which
+  routes paths to fixtures, answers `updatedAfter` with the delta fixture
+  and treats unknown data paths as "no series"; it ignores `startPeriod`, so
+  assert on the parameters sent) by monkeypatching
+  `EcbClient._request` (the `client` fixture), or pass a `FakeSession`.
+- New fixtures: trim live answers to a few rows; keep them small.
+- CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
+- Add tests for every new behavior; keep coverage healthy.
+
+## Git and releases
+
+- Work on a branch (`feature/…`, `fix/…`, `chore/…`), open a PR, and squash-merge
+  once CI is green.
+- **Commit as the repo owner.** Do not skip hooks or bypass signing.
+- **Releasing** (SemVer):
+  1. Move the `[Unreleased]` changelog items under a new version.
+  2. Bump the version in `pyproject.toml`, `CITATION.cff`, the README
+     citation and `uv.lock` (`uv lock`).
+  3. Commit, push and wait for CI.
+  4. Run `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
+- Releases are GitHub releases only: the package is not on PyPI (it depends on
+  wrapkit by git tag), so a GitHub release does **not** publish anywhere.
+  `.github/workflows/publish.yml` runs only by hand.

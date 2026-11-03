@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+### Added
+
+- `EcbClient` for the ECB Data Portal's SDMX 2.1 REST API
+  (`data-api.ecb.europa.eu/service`, no key): `dataflows` (with search),
+  `dimensions` and `codes` from a dataflow's data structure, `build_key`,
+  `series`, `series_info`, the `to_csv`/`to_excel`/`to_parquet`/`to_json`
+  writers, `new_observations` and `update_csv`.
+- Series keys as strings (wildcards, `+` alternatives) or as mappings of
+  dimension values (`build_key`, `KeySpec`), upper-cased because the service
+  matches codes exactly.
+- The typed long frame (key, dimensions, `time_period`, `date` at the period
+  start, `obs_value` and every attribute), a wide frame (`wide=True`, one
+  column per series) and the tidy shape (`tidy=True`: `date`, the key's
+  dimensions, `value`, and `unit` with `UNIT_MULT` folded in); polars output
+  (`as_polars=True`, `polars` extra).
+- `parse_period` for every frequency's labels (`2024`, `2024-S1`, `2024-Q2`,
+  `2024-06`, `2024-W23`, `2024-06-03`); period bounds, `updated_after`,
+  `first_n`/`last_n` and `attributes=False` (`detail=dataonly`).
+- "No series" answers (HTTP 404) as empty frames; a hint in place of the HTML
+  page the service sends for a malformed query (HTTP 400); a start in the
+  future short-circuits to an empty frame.
+- Incremental CSV updates (long or tidy) that re-fetch a look-back window
+  (`lookback_days`, 730 by default, before the earliest of the series' last
+  stored dates) and upsert on series key and date (the dimensions and date in
+  the tidy shape); with an explicit `updated_after`, an `updatedAfter` delta
+  that also removes deleted observations. The file's modification time is
+  never used.
+- On-disk cache (6 h), client-side throttle, retries with back-off; answers
+  decoded as UTF-8.
+- python-fire CLI (`ecb-api`) with `dataflows`, `dimensions`, `codes`,
+  `build-key`, `series`, `info` and `update-csv`, `--dims` key building,
+  `--out` to CSV/Excel/Parquet/JSON, `--log-level` and `--log-file`.
+- Shared plumbing from [wrapkit](https://github.com/hmorao95/wrapkit) v0.2.2
+  (logging, cache, retries and throttle, tidy and polars helpers,
+  incremental upserts, writers, the CLI runner).
+- Network-mocked test suite with fixtures trimmed from live answers, one
+  opt-in live test, Sphinx docs.
+
+[Unreleased]: https://github.com/hmorao95/ecb-api/commits/main
