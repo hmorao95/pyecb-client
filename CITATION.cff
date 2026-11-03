@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "ecb-api"
+abstract: >-
+  A small Python wrapper for the ECB Data Portal, the European Central Bank's SDMX 2.1 web service. It lists dataflows, their dimensions and code lists, builds series keys from dimension values, and fetches series (exchange rates, key and market interest rates, HICP inflation, monetary, banking and financial-market statistics) into typed long, wide or tidy pandas or polars DataFrames, with incremental CSV updates driven by the service's updatedAfter deltas and a command-line interface.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "hfmorao@gmail.com"
+version: "0.1.0"
+date-released: "2026-11-03"
+license: MIT
+repository-code: "https://github.com/hmorao95/ecb-api"
+url: "https://github.com/hmorao95/ecb-api"
+keywords:
+  - ecb
+  - european central bank
+  - sdmx
+  - exchange rates
+  - interest rates
+  - inflation
+  - euro area
+  - python
+references:
+  - type: data
+    title: "ECB Data Portal"
+    authors:
+      - name: "European Central Bank (ECB)"
+    url: "https://data.ecb.europa.eu/"
+    notes: "Underlying data accessed through this wrapper."
