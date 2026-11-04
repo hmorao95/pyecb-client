@@ -350,7 +350,7 @@ uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
 
 If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *ecb-api* (v0.1.1) [Software].
+> Morão, H. (2026). *ecb-api* (v0.1.2) [Software].
 > https://github.com/hmorao95/ecb-api
 
 Please also credit the data source: European Central Bank, ECB Data Portal
