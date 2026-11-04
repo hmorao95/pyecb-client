@@ -159,6 +159,16 @@ _PERIODS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], dt.date]], ...]
     (_DAY, lambda m: dt.date.fromisoformat(m[0])),
 )
 
+# Each label pattern with the length of its period.
+_LENGTHS: tuple[tuple[re.Pattern[str], pd.DateOffset], ...] = (
+    (_YEAR, pd.DateOffset(years=1)),
+    (_HALF, pd.DateOffset(months=6)),
+    (_QUARTER, pd.DateOffset(months=3)),
+    (_MONTH, pd.DateOffset(months=1)),
+    (_WEEK, pd.DateOffset(days=7)),
+    (_DAY, pd.DateOffset(days=1)),
+)
+
 # A 404 detail that means "the query matched nothing" (not an unknown dataflow).
 _NO_SERIES = "No Series was returned"
 
@@ -243,6 +253,25 @@ def parse_period(label: str) -> pd.Timestamp:
         )
         raise ValueError(msg)
     return start
+
+
+def _period_after(label: str) -> pd.Timestamp:
+    """
+    Return the first day after the period of an ECB period label.
+
+    An end bound covers its whole period: ``end="2024"`` runs to the end of
+    2024, so the day after is 2025-01-01.
+
+    Args:
+        label (str): A period label, already checked (see :func:`_bound`).
+
+    Returns:
+        pd.Timestamp: The first day of the next period.
+    """
+    start = parse_period(label)
+    text = label.strip().upper()
+    length = next(step for pattern, step in _LENGTHS if pattern.match(text))
+    return start + length
 
 
 def _bound(value: str | dt.date | None, name: str) -> str | None:
@@ -1104,7 +1133,8 @@ class EcbClient:
         """
         ref = _flow_ref(flow)
         lo, hi = _bound(start, "start"), _bound(end, "end")
-        if lo and hi and parse_period(lo) > parse_period(hi):
+        # The end covers its whole period: 2024-07 to 2024 is a valid range.
+        if lo and hi and parse_period(lo) >= _period_after(hi):
             msg = f"start={start!r} is after end={end!r}."
             raise ValueError(msg)
         text_key = self._key(ref, key)

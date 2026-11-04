@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   a numeric key whether it reads `110` or `110.0` (a key column turns
   float when a fetch has a gap in it), so a revised row replaces the
   stored one instead of being added next to it.
+- A start that falls inside the end's period, such as `start="2024-07",
+  end="2024"` or `start="2024-06-15", end="2024-06"`, was rejected with
+  "start ... is after end". The end now covers its whole period, as the
+  ECB's `endPeriod` does, so these ranges are fetched. A start after the
+  last day of the end's period is still rejected.
 
 ## [0.1.1] - 2026-11-03
 
