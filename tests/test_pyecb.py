@@ -405,6 +405,47 @@ def test_series_argument_errors(client: EcbClient) -> None:
             client.series("EXR", "D.USD.EUR.SP00.A", last_n=bad)
 
 
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("2024-07", "2024"),
+        ("2024-Q3", "2024"),
+        ("2024-S2", "2024-Q4"),
+        ("2024-06-15", "2024-06"),
+        ("2024-12-31", "2024"),
+        ("2024-07-05", "2024-W27"),  # the ISO week runs 1 to 7 July
+        ("2024-06", "2024-06"),
+    ],
+)
+def test_end_covers_its_period(
+    client: EcbClient, fake: FakeEcb, start: str, end: str
+) -> None:
+    """A start inside the end's period is a valid range and is sent as given."""
+    client.series("EXR", "D.USD.EUR.SP00.A", start=start, end=end)
+    asked = fake.data_calls()[-1][1]
+    assert (asked["startPeriod"], asked["endPeriod"]) == (start, end)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("2025", "2024"),
+        ("2025-01", "2024"),
+        ("2024-07", "2024-S1"),
+        ("2024-07-01", "2024-06"),
+        ("2024-07-08", "2024-W27"),
+        ("2024-06-16", "2024-06-15"),
+    ],
+)
+def test_start_after_end_period_is_rejected(
+    client: EcbClient, fake: FakeEcb, start: str, end: str
+) -> None:
+    """A start after the last day of the end's period is rejected unasked."""
+    with pytest.raises(ValueError, match="is after end"):
+        client.series("EXR", "D.USD.EUR.SP00.A", start=start, end=end)
+    assert fake.data_calls() == []
+
+
 # --------------------------------------------------------------------------- #
 # Wide and tidy shapes
 # --------------------------------------------------------------------------- #
