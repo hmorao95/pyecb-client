@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import fire
+import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
@@ -189,6 +190,12 @@ def test_build_key() -> None:
         build_key(_EXR_DIMS, {"ref_area": "U2"})
 
 
+def test_build_key_scalar_codes() -> None:
+    """A code that is not text (an int, a numpy int) is one code, not a list."""
+    assert build_key(_EXR_DIMS, {"freq": "d", "currency": 5}) == "D.5..."
+    assert build_key(_EXR_DIMS, {"currency": np.int64(7)}) == ".7..."
+
+
 def test_key_and_flow_text() -> None:
     """Keys and flows are upper-cased and checked."""
     assert core._key_text(" d.usd.eur.sp00.a ") == "D.USD.EUR.SP00.A"
@@ -332,6 +339,13 @@ def test_series_parameters(client: EcbClient, fake: FakeEcb) -> None:
         "firstNObservations": "5",
         "detail": "dataonly",
     }
+
+
+def test_series_numpy_counts(client: EcbClient, fake: FakeEcb) -> None:
+    """A numpy integer is a whole number like an int."""
+    # Typed as int; at run time any integral number (a numpy count) works.
+    client.series("EXR", "D.USD.EUR.SP00.A", last_n=cast("int", np.int64(2)))
+    assert fake.data_calls()[-1][1]["lastNObservations"] == "2"
 
 
 def test_series_dict_and_missing_key(client: EcbClient, fake: FakeEcb) -> None:
@@ -743,6 +757,17 @@ def test_new_observations(client: EcbClient, fake: FakeEcb, tmp_path: Path) -> N
         client.new_observations(stored, "EXR", key, wide=True)
 
 
+def test_new_observations_shape_mismatch(client: EcbClient, tmp_path: Path) -> None:
+    """An existing extract in the other shape is refused, as in update_csv."""
+    key = "D.USD.EUR.SP00.A"
+    client.update_csv(tmp_path / "tidy.csv", "EXR", key, tidy=True)
+    with pytest.raises(ValueError, match="no 'obs_value' column; is it a long"):
+        client.new_observations(tmp_path / "tidy.csv", "EXR", key)
+    long = client.series("EXR", key)
+    with pytest.raises(ValueError, match="no 'value' column; is it a tidy"):
+        client.new_observations(long, "EXR", key, tidy=True)
+
+
 def _no_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make any write of an extract fail, to prove a file is left alone."""
 
@@ -1027,6 +1052,35 @@ def test_main_turns_errors_into_exit_code(
         core.main()
     assert excinfo.value.code == 1
     assert "Error: start='June' is not a period" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ["update-csv", "nodir/x.csv", "EXR", "D.USD.EUR.SP00.A"],
+            "Error: Cannot save file into a non-existent directory",
+        ),
+        (
+            ["update-csv", "x.csv", "EXR", "D.USD.EUR.SP00.A", "--lookback-days", "a"],
+            "Error: lookback_days must be a whole number of days, got 'a'.",
+        ),
+    ],
+)
+def test_main_exits_cleanly_on_os_and_type_errors(
+    cli: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    message: str,
+) -> None:
+    """A missing output folder or a mistyped argument exits 1 without a traceback."""
+    fire.Fire(cli, command=["update-csv", "x.csv", "EXR", "D.USD.EUR.SP00.A"])
+    monkeypatch.setattr(sys, "argv", ["ecb-api", *args])
+    with pytest.raises(SystemExit) as excinfo:
+        core.main()
+    assert excinfo.value.code == 1
+    assert message in capsys.readouterr().err
 
 
 def test_main_runs_and_logs_to_file(

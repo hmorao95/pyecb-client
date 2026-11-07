@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   [v0.2.10](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.10) (was
   v0.2.9): a cached answer whose file time is ahead of the clock is now
   fetched again instead of being served as fresh.
+- A dimension value that is not text, such as the int `5` or a numpy integer,
+  is now one code in a key; it used to crash with "'int' object is not
+  iterable".
+- `first_n` and `last_n` accept numpy integers, not only `int`.
+- `new_observations()` now refuses an existing extract in the other shape
+  (long versus tidy) with the same message as `update_csv()`, instead of
+  failing with a `KeyError`.
+- The CLI exits with a one-line `Error: ...` and code 1, not a traceback, when
+  the output folder does not exist or an argument has the wrong type (such as
+  `--lookback-days a`, which now says it needs a whole number of days).
 
 ## [0.1.3] - 2026-11-18
 

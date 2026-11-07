@@ -53,11 +53,12 @@ from __future__ import annotations
 import datetime as dt  # File times and the updatedAfter timestamp.
 import io  # Reads CSV answers from text.
 import math  # Tells NaN cells apart.
+import numbers  # Accepts numpy integers where ints are.
 import re  # Validates keys, flows and period labels.
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
 import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see _xml
-from collections.abc import Mapping, Sequence  # Key mappings and code lists.
+from collections.abc import Iterable, Mapping, Sequence  # Keys and code lists.
 from itertools import starmap  # Pairs each unit with its multiplier.
 from pathlib import Path  # Cross-platform paths for the cache and outputs.
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Union, overload
@@ -373,15 +374,16 @@ def _codes_text(value: str | Sequence[str] | None) -> str:
 
     Args:
         value (str | Sequence[str] | None): A code (``"USD"`` or
-            ``"USD+JPY"``), several codes, or ``None`` for any.
+            ``"USD+JPY"``), several codes, or ``None`` for any. Any other
+            scalar (such as the int ``5``) is one code.
 
     Returns:
         str: The key part (empty for a wildcard).
     """
     if value is None:
         return ""
-    if isinstance(value, str):
-        return value.strip().upper()
+    if isinstance(value, str) or not isinstance(value, Iterable):
+        return str(value).strip().upper()
     return "+".join(str(v).strip().upper() for v in value if str(v).strip())
 
 
@@ -1451,6 +1453,13 @@ class EcbClient:
             return fresh
         keys, values = _key_value(fresh, tidy=tidy)
         prior = read_existing(existing, fresh, _numeric(values))
+        if len(prior.columns):  # an empty DataFrame() means nothing stored yet
+            source = (
+                "The existing extract"
+                if isinstance(existing, pd.DataFrame)
+                else existing
+            )
+            _checked(prior, source, tidy=tidy)
         new = select_new(
             fresh, prior, keys, values, include_revisions=include_revisions
         )
@@ -1538,8 +1547,12 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
         dt.date | None: The start, or ``None`` when no dates are stored.
 
     Raises:
+        TypeError: If ``days`` is not a whole number.
         ValueError: If ``days`` is negative.
     """
+    if isinstance(days, bool) or not isinstance(days, numbers.Integral):
+        msg = f"lookback_days must be a whole number of days, got {days!r}."
+        raise TypeError(msg)
     if days < 0:
         msg = f"lookback_days must be zero or more, got {days!r}."
         raise ValueError(msg)
@@ -1607,10 +1620,10 @@ def _count(value: int | None, name: str) -> str | None:
     """
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < 1:
         msg = f"{name} must be a positive whole number, got {value!r}."
         raise ValueError(msg)
-    return str(value)
+    return str(int(value))
 
 
 def _no_wide(kwargs: Mapping[str, Any]) -> None:
@@ -1659,13 +1672,13 @@ def _numeric(values: Sequence[str]) -> list[str]:
     return [c for c in values if c in {_VALUE, "value"}]
 
 
-def _checked(prior: pd.DataFrame, path: Path, *, tidy: bool) -> pd.DataFrame:
+def _checked(prior: pd.DataFrame, path: str | Path, *, tidy: bool) -> pd.DataFrame:
     """
     Check that a stored extract has the shape being updated.
 
     Args:
         prior (pd.DataFrame): The stored rows.
-        path (Path): Their file.
+        path (str | Path): Their file (or a description of them).
         tidy (bool): Whether the update is in the tidy shape.
 
     Returns:
@@ -2023,15 +2036,22 @@ def main() -> None:
     """
     Run the Fire-generated command-line interface.
 
-    An expected error (bad key or period, unknown dimension, HTTP failure)
-    prints a concise ``Error: ...`` message on stderr and exits with code 1 (a
-    :class:`SystemExit`); the traceback goes to the log.
+    An expected error (bad key, period or argument type, unknown dimension,
+    missing output folder, HTTP failure) prints a concise ``Error: ...``
+    message on stderr and exits with code 1 (a :class:`SystemExit`); the
+    traceback goes to the log.
     """
     run(
         _Cli,
         name="ecb-api",
         logger=_log,
-        expected=(ValueError, RuntimeError, requests.RequestException),
+        expected=(
+            ValueError,
+            TypeError,
+            RuntimeError,
+            OSError,
+            requests.RequestException,
+        ),
         bool_flags=_BOOL_FLAGS,
     )
 
