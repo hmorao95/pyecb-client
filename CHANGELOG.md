@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
-- wrapkit is now pinned at v0.2.7 (was v0.2.6). Its one fix, month labels
-  such as `2024-6` in period bounds, is in a part this package does not use,
-  so nothing changes here.
+- wrapkit is now pinned at v0.2.8 (was v0.2.6), which brings these fixes:
+  - A failed TLS certificate check now fails at once. It used to be retried
+    four times, about 15 s of waiting, before the same error.
+  - A cache lifetime of 0 now always refetches. An entry written a moment
+    earlier could still be served when its file time was a hair ahead of the
+    clock.
+  - `--out ./data.csv` now writes to the current directory, as a path with a
+    folder should; it used to land in `outputs/data.csv`.
 
 ## [0.1.2] - 2026-11-04
 
