@@ -9,20 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
-- wrapkit is now pinned at v0.2.8 (was v0.2.6), which brings these fixes:
-  - A failed TLS certificate check now fails at once. It used to be retried
-    four times, about 15 s of waiting, before the same error.
-  - A cache lifetime of 0 now always refetches. An entry written a moment
-    earlier could still be served when its file time was a hair ahead of the
-    clock.
-  - `--out ./data.csv` now writes to the current directory, as a path with a
-    folder should; it used to land in `outputs/data.csv`.
 - On Windows, a clone whose path has non-ASCII characters (such as
   `C:\Users\João\...`) left `pyecb` unimportable when `uv sync` built the
   environment on Python 3.10 or 3.11, which read the editable install's `.pth`
   file in the ANSI code page. The development environment now defaults to
   Python 3.12 (`.python-version`), which reads it as UTF-8. CI still runs the
   checks on 3.10. The README gives workarounds for 3.10 and 3.11.
+
+### Security
+
+- wrapkit is now pinned at
+  [v0.2.9](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.9) (was
+  v0.2.6), which brings these fixes:
+  - Cache entries are written through a temp file created exclusively under a
+    random name, owner-only on POSIX. Another account that can write the
+    cache directory can no longer redirect the write to another file. An
+    entry that is not a regular file is ignored.
+  - Also from v0.2.8:
+    - A failed TLS certificate check now fails at once. It used to be retried
+      four times, about 15 s of waiting, before the same error.
+    - A cache lifetime of 0 now always refetches. An entry written a moment
+      earlier could still be served when its file time was a hair ahead of
+      the clock.
+    - `--out ./data.csv` now writes to the current directory, as a path with
+      a folder should; it used to land in `outputs/data.csv`.
+
+  v0.2.9's key-masking fixes change nothing here: the ECB Data Portal needs
+  no key.
 
 ## [0.1.2] - 2026-11-04
 
