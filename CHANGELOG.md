@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Changed
 
 - wrapkit is now pinned at
-  [v0.3.0](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.0) (was
+  [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
   v0.2.10). It brings the strict request limit below, and a 429 or 503
   `Retry-After` is now waited out in full up to 120 s (it used to be cut to
   30 s); a longer one is not retried.
