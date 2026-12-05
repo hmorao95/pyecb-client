@@ -229,7 +229,10 @@ Checked live in November 2026 with small, sequential requests.
   the next request works. The client replaces the page with a hint.
 - The status-codes page also lists 304 (with `If-Modified-Since`), 500, 501
   (an unimplemented SDMX feature) and 503.
-- Limits: none documented and none hit. A wildcard over 44 monthly EXR
+- Limits: none documented (help pages and robots.txt re-read 2026-12-05)
+  and none hit. The client keeps to `RATE_LIMIT`, one request per second,
+  through a wrapkit `Throttle` keyed on the host; keep every request behind
+  it. A wildcard over 44 monthly EXR
   series came back in one answer; there is no paging.
 - The help pages at `data.ecb.europa.eu/help/api/...` answered one fetch
   with a 503 and the next with a 200.

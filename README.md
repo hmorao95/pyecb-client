@@ -37,8 +37,8 @@ the service's habits for you:
 - Exports to CSV/Excel/Parquet/JSON. It keeps a CSV current by re-fetching
   a two-year look-back window, or the service's `updatedAfter` delta
   (which includes deletions).
-- Caches raw answers on disk (6 h), throttles requests and retries throttled
-  or failed calls.
+- Caches raw answers on disk (6 h), keeps to one request per second and
+  retries throttled or failed calls.
 
 No API key is needed.
 
@@ -257,13 +257,34 @@ EcbClient(cache_dir=None)  # no on-disk cache
 The default directory is resolved when the client is built. The CLI always
 caches in the default directory.
 
-## Requests and limits
+## Request limits
 
-Requests go out one at a time, at most two per second by default
-(`requests_per_second`). A 429, 500, 502, 503 or 504 answer or a dropped
-connection is retried with exponential back-off (`max_retries`). The service
-documents no row limit, but an unfiltered key over a large dataflow is a large
-download: narrow it with a key, `start` or `last_n`.
+The ECB publishes no request limit for its Data Portal API (the
+[API help pages](https://data.ecb.europa.eu/help/api/overview) and the
+robots.txt give no number, read 5 December 2026). This client keeps to one
+request per second, its own choice, defined as `pyecb.RATE_LIMIT`.
+
+- Requests go out one at a time, at least one second apart. Every network
+  request waits its turn: data, structure messages, the dataflow list and
+  every retry. Cache hits do not wait.
+- All clients in one Python process share this budget (one throttle per
+  host). Separate processes do not coordinate, so two scripts running at
+  once send twice as many requests.
+- To slow down, pass a lower rate: `EcbClient(requests_per_second=0.5)` sends
+  one request every two seconds. `None` (the default) or `0` means one per
+  second; the throttle cannot be turned off.
+- Asking for more than one request per second raises
+  `pyecb.RateLimitError` when the client is built.
+- There is no daily quota, so wrapkit's `QuotaExhausted` never applies here.
+- A 429, 500, 502, 503 or 504 answer or a dropped connection is retried with
+  exponential back-off (`max_retries`). A numeric `Retry-After` on a 429 or
+  503 is waited out in full up to 120 s; a longer one is not retried and the
+  error is raised.
+
+The service documents no row limit, but an unfiltered key over a large
+dataflow is a large download: narrow it with a key, `start` or `last_n`.
+
+## Errors
 
 The service answers a malformed query (wrong number of key dimensions, a bad
 period, a start in the future) with HTTP 400. Its body is an HTML "access

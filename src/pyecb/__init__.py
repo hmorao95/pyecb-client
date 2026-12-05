@@ -16,6 +16,9 @@ Exports:
     build_key: Build a key from dimension values in key order.
     parse_period: Turn an ECB period label into the first day of the period.
     BASE_URL: Root of the ECB Data Portal web service.
+    RATE_LIMIT: The request limit every client keeps to (one per second).
+    RateLimitError: Raised when a client is asked to go faster than
+        ``RATE_LIMIT``.
     DEFAULT_CACHE_DIR: Default ``cache_dir`` (``~/.cache/pyecb``); pass
         ``cache_dir=None`` instead to turn the on-disk cache off.
     main: Entry point for the ``python-fire`` command-line interface.
@@ -26,8 +29,10 @@ from __future__ import annotations
 from pyecb.core import (
     BASE_URL,
     DEFAULT_CACHE_DIR,
+    RATE_LIMIT,
     EcbClient,
     KeySpec,
+    RateLimitError,
     build_key,
     main,
     parse_period,
@@ -36,8 +41,10 @@ from pyecb.core import (
 __all__ = [
     "BASE_URL",
     "DEFAULT_CACHE_DIR",
+    "RATE_LIMIT",
     "EcbClient",
     "KeySpec",
+    "RateLimitError",
     "build_key",
     "main",
     "parse_period",

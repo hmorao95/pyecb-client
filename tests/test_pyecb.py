@@ -24,7 +24,15 @@ import polars as pl
 import pytest
 import requests
 
-from pyecb import BASE_URL, EcbClient, build_key, core, parse_period
+from pyecb import (
+    BASE_URL,
+    RATE_LIMIT,
+    EcbClient,
+    RateLimitError,
+    build_key,
+    core,
+    parse_period,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -630,7 +638,7 @@ class FakeSession:
 def _session_client(
     session: FakeSession, tmp_path: Path | None = None, **kwargs: Any
 ) -> EcbClient:
-    """Build a client on a fake session, without throttling."""
+    """Build a client on a fake session (the throttle's sleeps are recorded)."""
     return EcbClient(
         cache_dir=tmp_path,
         requests_per_second=None,
@@ -705,6 +713,59 @@ def test_retries_on_server_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     ecb = _session_client(session, max_retries=2)
     assert ecb._request("data/X/Y") == "ok"
     assert len(session.calls) == 2
+
+
+def test_rate_limit_default_and_ceiling() -> None:
+    """The default rate is the limit; slower is kept, faster raises."""
+    assert RATE_LIMIT.interval == pytest.approx(1.0)
+    assert "no published limit" in RATE_LIMIT.source
+    assert EcbClient(cache_dir=None)._throttle.interval == pytest.approx(1.0)
+    slow = EcbClient(cache_dir=None, requests_per_second=0.25)
+    assert slow._throttle.interval == pytest.approx(4.0)
+    with pytest.raises(RateLimitError, match="exceeds the provider's limit"):
+        EcbClient(cache_dir=None, requests_per_second=2.0)
+
+
+@pytest.mark.parametrize("rate", [None, 0])
+def test_rate_limit_cannot_be_disabled(rate: float | None) -> None:
+    """``None`` and ``0`` mean the limit's rate, not "no throttle"."""
+    ecb = EcbClient(cache_dir=None, requests_per_second=rate)
+    assert ecb._throttle.interval == pytest.approx(RATE_LIMIT.interval)
+
+
+def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
+    """Requests, retries included, are spaced; clients share one budget."""
+    first = FakeSession(FakeResponse(200, text="a"))
+    second = FakeSession(FakeResponse(503, None, "busy"), FakeResponse(200, text="b"))
+    assert _session_client(first)._request("data/X/A") == "a"
+    assert not sleeps  # the first request never waits
+    other = _session_client(second, max_retries=1)
+    assert other._request("data/X/B") == "b"
+    # Two throttle waits of about 1 s (the second client's first attempt and
+    # its retry) plus the retry's back-off.
+    throttled = [s for s in sleeps if s == pytest.approx(1.0, abs=0.05)]
+    assert len(throttled) >= 2
+    assert len(sleeps) == 3
+
+
+def test_retry_after_is_honoured(sleeps: list[float]) -> None:
+    """A 429's Retry-After is waited out in full, and the retry is throttled."""
+    busy = FakeResponse(429, None, "slow down")
+    busy.headers["Retry-After"] = "90"
+    session = FakeSession(busy, FakeResponse(200, text="ok"))
+    assert _session_client(session, max_retries=1)._request("data/X/Y") == "ok"
+    assert 90.0 in sleeps
+    assert len(session.calls) == 2
+
+
+def test_cache_hits_do_not_wait(tmp_path: Path, sleeps: list[float]) -> None:
+    """A cached answer is served without touching the throttle."""
+    session = FakeSession(FakeResponse(200, text="x"))
+    ecb = _session_client(session, tmp_path)
+    for _ in range(3):
+        assert ecb._request("data/X/Y") == "x"
+    assert not sleeps
+    assert len(session.calls) == 1
 
 
 def test_default_session_and_cache_dir(fake_home: Path) -> None:
