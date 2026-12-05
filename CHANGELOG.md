@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- A "Data and terms" section in the README (replacing "Data source &
+  license"): the MIT License covers the code only; the ECB's usage policy
+  governs the data (quote the source, keep the statistics unchanged,
+  third-party data excluded). `tests/fixtures/NOTICE.md` states the
+  fixtures' source and terms.
+
 ### Changed
 
 - wrapkit is now pinned at

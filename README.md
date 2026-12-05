@@ -386,11 +386,23 @@ If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
 Please also credit the data source: European Central Bank, ECB Data Portal
 (data.ecb.europa.eu).
 
-## Data source & license
+## Data and terms
+
+The MIT License ([LICENSE](LICENSE)) covers this code only, not the data.
 
 Data: [European Central Bank](https://www.ecb.europa.eu/),
-[ECB Data Portal](https://data.ecb.europa.eu/). Follow the ECB's terms of use
-for the data, which ask that the source be acknowledged.
+[ECB Data Portal](https://data.ecb.europa.eu/). The ECB's
+[statistics usage policy](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html)
+allows free reuse, commercial or not, on these conditions:
 
-This wrapper code is released under the MIT License. It is an independent
-project and is not affiliated with or endorsed by the European Central Bank.
+- quote the source, for example "Source: ECB statistics";
+- keep the statistics and their metadata unchanged;
+- data from third parties need the originator's permission; free reuse does
+  not cover them.
+
+Some series are compiled by others and carry their own terms (HICP, for
+example, comes from Eurostat).
+
+The test fixtures are real ECB answers; their source and changes are in
+[tests/fixtures/NOTICE.md](tests/fixtures/NOTICE.md). This project is not
+affiliated with or endorsed by the European Central Bank.
