@@ -115,7 +115,7 @@ def fake() -> FakeEcb:
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, fake: FakeEcb) -> EcbClient:
-    """A cache-free client answered by the fake service."""
+    """A client answered by the fake service."""
     monkeypatch.setattr(
         EcbClient,
         "_request",
@@ -123,7 +123,7 @@ def client(monkeypatch: pytest.MonkeyPatch, fake: FakeEcb) -> EcbClient:
             path, params, missing_ok=missing_ok
         ),
     )
-    return EcbClient(cache_dir=None, requests_per_second=None)
+    return EcbClient(requests_per_second=None)
 
 
 # --------------------------------------------------------------------------- #
@@ -599,7 +599,7 @@ def test_polars_missing_gives_hint(
 
 
 # --------------------------------------------------------------------------- #
-# HTTP layer and cache
+# HTTP layer
 # --------------------------------------------------------------------------- #
 class FakeResponse:
     """A minimal stand-in for :class:`requests.Response`."""
@@ -636,41 +636,36 @@ class FakeSession:
         return self.responses.pop(0)
 
 
-def _session_client(
-    session: FakeSession, tmp_path: Path | None = None, **kwargs: Any
-) -> EcbClient:
+def _session_client(session: FakeSession, **kwargs: Any) -> EcbClient:
     """Build a client on a fake session (the throttle's sleeps are recorded)."""
     return EcbClient(
-        cache_dir=tmp_path,
         requests_per_second=None,
         session=cast("requests.Session", session),
         **kwargs,
     )
 
 
-def test_request_caches_answers_as_utf8(tmp_path: Path) -> None:
-    """Answers are decoded as UTF-8 and cached."""
-    session = FakeSession(FakeResponse(200, text="KEY,TITLE\nX.A,Złoty/Euro\n"))
-    ecb = _session_client(session, tmp_path)
+def test_request_decodes_utf8_and_never_caches() -> None:
+    """Answers are decoded as UTF-8; a repeat request goes to the service again."""
+    body = "KEY,TITLE\nX.A,Złoty/Euro\n"
+    session = FakeSession(FakeResponse(200, text=body), FakeResponse(200, text=body))
+    ecb = _session_client(session)
     params = [("format", "csvdata")]
     assert ecb._request("data/EXR/A", params).endswith("Złoty/Euro\n")
     call = session.calls[0]
     assert call["url"] == f"{BASE_URL}/data/EXR/A"
     assert call["params"] == params
-    # A second client reads the cache; the session is never called again.
-    again = _session_client(session, tmp_path)
-    assert "Złoty" in again._request("data/EXR/A", params)
-    assert len(session.calls) == 1
-    assert len(list(tmp_path.iterdir())) == 1
+    assert "Złoty" in ecb._request("data/EXR/A", params)
+    assert len(session.calls) == 2
+    assert not hasattr(ecb, "cache_dir")
 
 
-def test_no_series_is_empty_and_not_cached(tmp_path: Path) -> None:
-    """A 404 "No Series" answer is empty with missing_ok, and never cached."""
+def test_no_series_is_empty() -> None:
+    """A 404 "No Series" answer is empty with missing_ok, an error without."""
     not_found = json.loads(_load("error_404.json"))
     session = FakeSession(FakeResponse(404, not_found), FakeResponse(404, not_found))
-    ecb = _session_client(session, tmp_path)
+    ecb = _session_client(session)
     assert not ecb._request("data/EXR/D.XXX.EUR.SP00.A", missing_ok=True)
-    assert list(tmp_path.iterdir()) == []
     with pytest.raises(
         RuntimeError,
         match=r"HTTP 404\) for data/EXR/D.XXX.EUR.SP00.A: No Series was returned for the query$",
@@ -720,17 +715,17 @@ def test_rate_limit_default_and_ceiling() -> None:
     """The default rate is the limit; slower is kept, faster raises."""
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
-    assert EcbClient(cache_dir=None)._throttle.interval == pytest.approx(1.0)
-    slow = EcbClient(cache_dir=None, requests_per_second=0.25)
+    assert EcbClient()._throttle.interval == pytest.approx(1.0)
+    slow = EcbClient(requests_per_second=0.25)
     assert slow._throttle.interval == pytest.approx(4.0)
     with pytest.raises(RateLimitError, match="exceeds the provider's limit"):
-        EcbClient(cache_dir=None, requests_per_second=2.0)
+        EcbClient(requests_per_second=2.0)
 
 
 @pytest.mark.parametrize("rate", [None, 0])
 def test_rate_limit_cannot_be_disabled(rate: float | None) -> None:
     """``None`` and ``0`` mean the limit's rate, not "no throttle"."""
-    ecb = EcbClient(cache_dir=None, requests_per_second=rate)
+    ecb = EcbClient(requests_per_second=rate)
     assert ecb._throttle.interval == pytest.approx(RATE_LIMIT.interval)
 
 
@@ -759,22 +754,21 @@ def test_retry_after_is_honoured(sleeps: list[float]) -> None:
     assert len(session.calls) == 2
 
 
-def test_cache_hits_do_not_wait(tmp_path: Path, sleeps: list[float]) -> None:
-    """A cached answer is served without touching the throttle."""
-    session = FakeSession(FakeResponse(200, text="x"))
-    ecb = _session_client(session, tmp_path)
+def test_repeat_requests_are_all_throttled(sleeps: list[float]) -> None:
+    """With no cache, every repeat of a request is sent and waits its turn."""
+    session = FakeSession(*(FakeResponse(200, text="x") for _ in range(3)))
+    ecb = _session_client(session)
     for _ in range(3):
         assert ecb._request("data/X/Y") == "x"
-    assert not sleeps
-    assert len(session.calls) == 1
+    assert len(session.calls) == 3
+    assert len(sleeps) == 2
 
 
-def test_default_session_and_cache_dir(fake_home: Path) -> None:
-    """The default client caches under ~/.cache/pyecb and names itself."""
+def test_default_session() -> None:
+    """The default client sends the package User-Agent and names itself."""
     ecb = EcbClient()
-    assert ecb.cache_dir == fake_home / ".cache" / "pyecb"
     assert "ecb-api" in str(ecb.session.headers["User-Agent"])
-    assert repr(ecb).startswith("EcbClient(cache_dir=")
+    assert repr(ecb) == "EcbClient(timeout=60.0)"
 
 
 # --------------------------------------------------------------------------- #
@@ -1200,9 +1194,9 @@ def test_version_matches_citation() -> None:
 # Live smoke test (opt in with -m live)
 # --------------------------------------------------------------------------- #
 @pytest.mark.live
-def test_live_exchange_rates_and_structure(tmp_path: Path) -> None:
+def test_live_exchange_rates_and_structure() -> None:
     """Live: the USD rate, a quarterly wide frame and the EXR key order."""
-    ecb = EcbClient(cache_dir=tmp_path)
+    ecb = EcbClient()
     usd = ecb.series("EXR", "D.USD.EUR.SP00.A", start="2024-01-02", end="2024-01-05")
     assert usd["time_period"].tolist() == [
         "2024-01-02",

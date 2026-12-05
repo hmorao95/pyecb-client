@@ -37,8 +37,9 @@ the service's habits for you:
 - Exports to CSV/Excel/Parquet/JSON. It keeps a CSV current by re-fetching
   a two-year look-back window, or the service's `updatedAfter` delta
   (which includes deletions).
-- Caches raw answers on disk (6 h), keeps to one request per second and
-  retries throttled or failed calls.
+- Keeps to one request per second and retries throttled or failed calls.
+  Nothing is cached: every call goes to the service, and nothing is written
+  to disk unless you export it.
 
 No API key is needed.
 
@@ -238,25 +239,6 @@ delta = ecb.new_observations(
 `action` column (`Replace` or `Delete`), and the wide and tidy shapes leave
 deletions out.
 
-## Cache
-
-Raw answers are cached on disk and reused for `cache_ttl_hours` (6 by default).
-The ECB publishes most series once a working day, the euro reference rates
-around 16:00 CET, so a morning answer does not hide the afternoon's release
-for long. `cache_dir` chooses where:
-
-```python
-from pyecb import DEFAULT_CACHE_DIR, EcbClient
-
-EcbClient()  # default: ~/.cache/pyecb
-EcbClient(cache_dir=DEFAULT_CACHE_DIR)  # the same, spelled out
-EcbClient(cache_dir="my_cache")  # a directory of your choice
-EcbClient(cache_dir=None)  # no on-disk cache
-```
-
-The default directory is resolved when the client is built. The CLI always
-caches in the default directory.
-
 ## Request limits
 
 The ECB publishes no request limit for its Data Portal API (the
@@ -266,7 +248,7 @@ request per second, its own choice, defined as `pyecb.RATE_LIMIT`.
 
 - Requests go out one at a time, at least one second apart. Every network
   request waits its turn: data, structure messages, the dataflow list and
-  every retry. Cache hits do not wait.
+  every retry.
 - All clients in one Python process share this budget (one throttle per
   host). Separate processes do not coordinate, so two scripts running at
   once send twice as many requests.
@@ -321,7 +303,7 @@ code 1.
 ## Logging
 
 The library logs to the `pyecb` logger and stays silent until you attach a
-handler. Requests, cache hits and throttle sleeps go out at `DEBUG`; retries
+handler. Requests and throttle sleeps go out at `DEBUG`; retries
 after a 429/5xx answer at `WARNING`; one summary line per fetch, export or
 incremental update at `INFO`.
 

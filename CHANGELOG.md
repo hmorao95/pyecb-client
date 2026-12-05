@@ -41,6 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - `RATE_LIMIT` and `RateLimitError` are exported from `pyecb`, and the README
   has a "Request limits" section.
 
+### Removed
+
+- **Breaking:** the on-disk response cache is gone. Provider terms restrict
+  storing their content, so the wrapper no longer keeps API answers on disk
+  by itself. Removed: the `cache_dir` and `cache_ttl_hours` arguments of
+  `EcbClient` (and its `cache_dir` attribute; `repr()` now shows the timeout)
+  and the `DEFAULT_CACHE_DIR` constant (no longer exported from `pyecb`).
+  Every call now goes to the service; a repeat of the same request is sent
+  again. The one-request-per-second limit (`RATE_LIMIT`, enforced by the
+  shared throttle) still applies to every request, so repeated calls now take
+  longer. The dataflow list and structure messages are still remembered in
+  memory for the life of a client. Old cache folders (by default
+  `~/.cache/pyecb`) are no longer read and can be deleted by hand.
+
 ## [0.1.4] - 2026-12-01
 
 ### Fixed

@@ -27,7 +27,8 @@ This module hides that behind a small, typed client. :class:`EcbClient`:
   * writes CSV/Excel/Parquet/JSON and keeps a CSV current by re-fetching a
     look-back window, or an ``updatedAfter`` delta, and upserting
     (:meth:`~EcbClient.update_csv`),
-  * caches raw answers on disk so repeat calls are cheap.
+  * sends every call to the service (nothing is stored on disk unless you
+    export it), keeping to the request limit.
 
 The module also defines a small :class:`_Cli` facade that `python-fire
 <https://github.com/google/python-fire>`_ turns into a command-line interface.
@@ -60,14 +61,13 @@ import re  # Validates keys, flows and period labels.
 import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see _xml
 from collections.abc import Iterable, Mapping, Sequence  # Keys and code lists.
 from itertools import starmap  # Pairs each unit with its multiplier.
-from pathlib import Path  # Cross-platform paths for the cache and outputs.
+from pathlib import Path  # Cross-platform paths for the outputs.
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Union, overload
 
 import pandas as pd  # The tabular data type returned throughout.
 import requests  # HTTP client for the ECB web service.
 
-# Shared plumbing of the wrappers (logging, cache, retries, frames, CLI).
-from wrapkit.cache import DEFAULT_CACHE_DIR, DiskCache, resolve_cache_dir
+# Shared plumbing of the wrappers (logging, retries, frames, CLI).
 from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import empty_tidy, tidy_frame
@@ -88,13 +88,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import polars as pl
-    from wrapkit.cache import CacheDir
     from wrapkit.io import FrameFormat
 
 # Only the public surface is exported; helpers and the CLI facade stay private.
 __all__ = [
     "BASE_URL",
-    "DEFAULT_CACHE_DIR",
     "RATE_LIMIT",
     "EcbClient",
     "KeySpec",
@@ -104,7 +102,7 @@ __all__ = [
     "parse_period",
 ]
 
-# Package name, also the cache directory under ``~/.cache``.
+# Package name, also the logger name.
 _PACKAGE = "pyecb"
 
 # Distribution name, for the polars install hint.
@@ -841,22 +839,14 @@ class EcbClient:
     Client for the ECB Data Portal.
 
     One instance lists dataflows, describes their dimensions and codes, builds
-    series keys and pulls series into typed DataFrames. Network access,
-    retries and on-disk response caching are handled internally. No API key is
-    needed.
+    series keys and pulls series into typed DataFrames. Network access and
+    retries are handled internally; every call goes to the service and no
+    answer is stored on disk. No API key is needed.
 
     Args:
-        cache_dir (str | Path | None): Directory for cached answers. Defaults
-            to :data:`DEFAULT_CACHE_DIR`, i.e. ``~/.cache/pyecb`` (resolved
-            when the client is built). ``None`` (or ``""``) disables on-disk
-            caching.
-        cache_ttl_hours (float): How long a cached answer stays fresh. The ECB
-            publishes most series once a working day (the euro reference rates
-            around 16:00 CET); 6 hours keeps a morning answer from hiding the
-            afternoon's release for long.
         timeout (float): Per-request timeout in seconds.
-        requests_per_second (float | None): Rate of network requests (cache
-            hits never wait). ``None`` or ``0`` means :data:`RATE_LIMIT`, one
+        requests_per_second (float | None): Rate of network requests.
+            ``None`` or ``0`` means :data:`RATE_LIMIT`, one
             per second; a slower rate is allowed, a faster one raises
             :class:`RateLimitError`. It cannot be turned off. Every client in
             the process shares one budget.
@@ -867,8 +857,6 @@ class EcbClient:
 
     def __init__(
         self,
-        cache_dir: CacheDir = DEFAULT_CACHE_DIR,
-        cache_ttl_hours: float = 6.0,
         timeout: float = 60.0,
         requests_per_second: float | None = None,
         max_retries: int = 4,
@@ -878,10 +866,6 @@ class EcbClient:
         Initialise the client; performs no network access.
 
         Args:
-            cache_dir (str | Path | None): Where to cache answers; omit it (or
-                pass :data:`DEFAULT_CACHE_DIR`) for the default, ``None`` to
-                disable disk caching.
-            cache_ttl_hours (float): Freshness window for cached answers.
             timeout (float): Per-request timeout in seconds.
             requests_per_second (float | None): Rate of network requests;
                 ``None`` or ``0`` for :data:`RATE_LIMIT`. A faster rate raises
@@ -889,8 +873,6 @@ class EcbClient:
             max_retries (int): Retries for 429/5xx answers and transport errors.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
-        self.cache_dir = resolve_cache_dir(cache_dir, _PACKAGE)
-        self._cache = DiskCache(self.cache_dir, cache_ttl_hours * 3600.0, logger=_log)
         self.timeout = timeout
         self._policy = RetryPolicy(max_retries=max_retries)
         if session is None:
@@ -900,7 +882,9 @@ class EcbClient:
         self._throttle = Throttle(
             requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
         )
-        # Per-process memos of the dataflow list and structure messages.
+        # Per-process, in-memory memos of the dataflow list and structure
+        # messages (reference metadata every key lookup needs); nothing is
+        # written to disk.
         self._flows: pd.DataFrame | None = None
         self._structures: dict[tuple[str, bool], _Structure] = {}
 
@@ -909,12 +893,12 @@ class EcbClient:
         Describe the client.
 
         Returns:
-            str: ``EcbClient(cache_dir=...)``.
+            str: ``EcbClient(timeout=...)``.
         """
-        return f"EcbClient(cache_dir={self.cache_dir!r})"
+        return f"EcbClient(timeout={self.timeout!r})"
 
     # ------------------------------------------------------------------ #
-    # HTTP + cache
+    # HTTP
     # ------------------------------------------------------------------ #
     def _request(
         self,
@@ -926,14 +910,14 @@ class EcbClient:
         """
         Perform one GET below :data:`BASE_URL` and return the body as text.
 
-        Serves a fresh cached answer when one exists; otherwise calls the
-        service (retrying 429/5xx answers and dropped connections), turns an
-        HTTP error into a short message and caches the answer.
+        Calls the service (retrying 429/5xx answers and dropped connections)
+        and turns an HTTP error into a short message. Nothing is stored on
+        disk.
 
         Args:
             path (str): Path below the base URL, e.g. ``"data/EXR/D.USD.EUR.SP00.A"``.
             params (Sequence[tuple[str, str]]): Query parameters.
-            missing_ok (bool): Answer ``""`` (and cache nothing) when the
+            missing_ok (bool): Answer ``""`` when the
                 service says no series matched (a 404 "No Series was
                 returned"), instead of raising.
 
@@ -944,9 +928,6 @@ class EcbClient:
             RuntimeError: If the service answers with an HTTP error.
         """
         url = f"{BASE_URL}/{path}"
-        hit, payload = self._cache.get(url, params)
-        if hit:
-            return str(payload)
         _log.debug("GET %s %s", path, loggable(params, ()))
         resp = get_with_retries(
             self.session,
@@ -967,9 +948,7 @@ class EcbClient:
             raise RuntimeError(msg)
         # The answers are UTF-8 without a charset in Content-Type, where
         # requests would assume ISO-8859-1.
-        text = resp.content.decode("utf-8", errors="replace")
-        self._cache.put(url, params, text)
-        return text
+        return resp.content.decode("utf-8", errors="replace")
 
     # ------------------------------------------------------------------ #
     # Browsing

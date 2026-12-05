@@ -13,8 +13,8 @@ the other ECB dataflows. The import package is `pyecb`. It mirrors the design
 of [`eia-api`](https://github.com/hmorao95/eia-api) and
 [`cftc-cot-api`](https://github.com/hmorao95/cftc-cot-api): one client class
 (`EcbClient`), typed pandas DataFrames with an opt-in tidy shape and polars
-output, CSV/Excel/Parquet/JSON export, incremental CSV updates, an on-disk
-cache and a python-fire CLI.
+output, CSV/Excel/Parquet/JSON export, incremental CSV updates and a
+python-fire CLI. There is no response cache.
 
 Layout:
 
@@ -39,7 +39,6 @@ Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 pinned by git tag in `pyproject.toml`. It provides:
 
 - the package logger and the CLI log handlers;
-- the `DEFAULT_CACHE_DIR` sentinel and the disk cache;
 - retries, the throttle and the User-Agent;
 - the tidy frame and polars conversion;
 - the incremental helpers (`read_existing`, `select_new`, `upsert`,
@@ -221,7 +220,7 @@ Checked live in November 2026 with small, sequential requests.
   - **404, no series matched:** a valid flow with an unknown code, or nothing
     matching. The detail is "No Series was returned for the query:" followed
     by the whole query as XML, which is cut. The client turns this 404 into
-    an empty frame and does not cache it.
+    an empty frame.
   - **404, unknown dataflow:** the detail is "No results found." This one is
     raised.
   - **406:** an unsupported representation.
@@ -249,21 +248,19 @@ Keep live exploration small and polite: a few filtered requests
 - **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff `EM`).
 - **HTTP**: every request goes through the single `EcbClient._request` choke
-  point. It handles caching, retries, UTF-8 decoding, the "no series" 404
+  point. It handles retries, UTF-8 decoding, the "no series" 404
   (`missing_ok`) and ECB error messages. Tests mock that method (or put a
   fake session underneath); never hit the network in the default test run.
 - **XML**: structure messages are parsed with the standard library
   (`_xml`); the ignore comments there explain why that is safe.
-- **Cache**: `cache_dir` defaults to the `DEFAULT_CACHE_DIR` sentinel, which
-  the constructor resolves to `~/.cache/pyecb`; `cache_dir=None` (or `""`)
-  means no on-disk cache. Never resolve the home directory at import.
+- **No caching**: the client never stores API answers on disk (provider terms
+  restrict storing their content); do not add a response cache back. The only
+  memos are in-memory, per client: the dataflow list and structure messages.
 - **Imports**: this package never imports fire directly; wrapkit's CLI helpers
   import it lazily.
 
 ## Tests
 
-- `tests/conftest.py` points `Path.home` at a temporary directory for every
-  test (autouse `fake_home`), so no test touches the real `~/.cache`.
 - Feed the fake service in `tests/test_pyecb.py` (`FakeEcb.request`, which
   routes paths to fixtures, answers `updatedAfter` with the delta fixture
   and treats unknown data paths as "no series"; it ignores `startPeriod`, so
