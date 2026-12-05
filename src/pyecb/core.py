@@ -71,7 +71,14 @@ from wrapkit.cache import DEFAULT_CACHE_DIR, DiskCache, resolve_cache_dir
 from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import empty_tidy, tidy_frame
-from wrapkit.http import RetryPolicy, Throttle, get_with_retries, user_agent
+from wrapkit.http import (
+    RateLimit,
+    RateLimitError,
+    RetryPolicy,
+    Throttle,
+    get_with_retries,
+    user_agent,
+)
 from wrapkit.incremental import key_strings, read_existing, select_new, upsert
 from wrapkit.io import write_frame
 from wrapkit.log import configure_logging, loggable, package_logger
@@ -88,8 +95,10 @@ if TYPE_CHECKING:
 __all__ = [
     "BASE_URL",
     "DEFAULT_CACHE_DIR",
+    "RATE_LIMIT",
     "EcbClient",
     "KeySpec",
+    "RateLimitError",
     "build_key",
     "main",
     "parse_period",
@@ -103,6 +112,20 @@ _DIST = "ecb-api"
 
 #: Root of the ECB Data Portal web service.
 BASE_URL = "https://data-api.ecb.europa.eu/service"
+
+#: The request limit this client keeps to. The ECB publishes none (its API
+#: help pages and robots.txt give no number), so one request per second is
+#: the client's own choice. Every client in the process shares it.
+RATE_LIMIT = RateLimit(
+    requests_per_second=1.0,
+    source=(
+        "no published limit; client default "
+        "(https://data.ecb.europa.eu/help/api/overview, read 2026-12-05)"
+    ),
+)
+
+# Throttle key: every client in the process shares one request budget.
+_THROTTLE_KEY = "data-api.ecb.europa.eu"
 
 # The maintenance agency of every ECB dataflow.
 _AGENCY = "ECB"
@@ -832,8 +855,11 @@ class EcbClient:
             around 16:00 CET); 6 hours keeps a morning answer from hiding the
             afternoon's release for long.
         timeout (float): Per-request timeout in seconds.
-        requests_per_second (float | None): Client-side throttle for network
-            requests (cache hits are never throttled); ``None`` disables it.
+        requests_per_second (float | None): Rate of network requests (cache
+            hits never wait). ``None`` or ``0`` means :data:`RATE_LIMIT`, one
+            per second; a slower rate is allowed, a faster one raises
+            :class:`RateLimitError`. It cannot be turned off. Every client in
+            the process shares one budget.
         max_retries (int): Retries after a 429/5xx answer or a dropped
             connection, with exponential back-off.
         session (requests.Session | None): Optional pre-configured session.
@@ -844,7 +870,7 @@ class EcbClient:
         cache_dir: CacheDir = DEFAULT_CACHE_DIR,
         cache_ttl_hours: float = 6.0,
         timeout: float = 60.0,
-        requests_per_second: float | None = 2.0,
+        requests_per_second: float | None = None,
         max_retries: int = 4,
         session: requests.Session | None = None,
     ) -> None:
@@ -857,7 +883,9 @@ class EcbClient:
                 disable disk caching.
             cache_ttl_hours (float): Freshness window for cached answers.
             timeout (float): Per-request timeout in seconds.
-            requests_per_second (float | None): Network-request throttle.
+            requests_per_second (float | None): Rate of network requests;
+                ``None`` or ``0`` for :data:`RATE_LIMIT`. A faster rate raises
+                :class:`RateLimitError` (from the throttle).
             max_retries (int): Retries for 429/5xx answers and transport errors.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
@@ -869,7 +897,9 @@ class EcbClient:
             session = requests.Session()
             session.headers["User-Agent"] = _USER_AGENT
         self.session = session
-        self._throttle = Throttle(requests_per_second, _log)
+        self._throttle = Throttle(
+            requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
+        )
         # Per-process memos of the dataflow list and structure messages.
         self._flows: pd.DataFrame | None = None
         self._structures: dict[tuple[str, bool], _Structure] = {}

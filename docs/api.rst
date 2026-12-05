@@ -42,6 +42,12 @@ Constants
    Root of the ECB Data Portal web service,
    ``https://data-api.ecb.europa.eu/service``.
 
+.. data:: pyecb.RATE_LIMIT
+
+   The request limit every client keeps to: one request per second. The ECB
+   publishes no limit, so this is the client's own choice. A client built
+   with a faster ``requests_per_second`` raises ``pyecb.RateLimitError``.
+
 Command line
 ------------
 

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- wrapkit is now pinned at
+  [v0.3.0](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.0) (was
+  v0.2.10). It brings the strict request limit below, and a 429 or 503
+  `Retry-After` is now waited out in full up to 120 s (it used to be cut to
+  30 s); a longer one is not retried.
+- Requests now keep to `RATE_LIMIT`, one per second (the ECB publishes no
+  limit). The default `requests_per_second` drops from 2 to 1.
+- `requests_per_second=None` (or `0`) now means one per second; it used to
+  turn the throttle off. A faster rate raises `RateLimitError` when the
+  client is built.
+- All clients in one process now share one request budget.
+
+### Added
+
+- `RATE_LIMIT` and `RateLimitError` are exported from `pyecb`, and the README
+  has a "Request limits" section.
+
 ## [0.1.4] - 2026-12-01
 
 ### Fixed
