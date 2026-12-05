@@ -1,8 +1,9 @@
 """Unit tests for :mod:`pyecb`.
 
 The tests never touch the network: a small in-memory ECB service answers the
-client with structure messages and ``csvdata`` answers trimmed from live
-answers of the ECB Data Portal (``tests/fixtures``). It is fed to the client by
+client with synthetic structure messages and ``csvdata`` answers in the
+ECB Data Portal's layout, with made-up values (``tests/fixtures``, written by
+``tests/fixtures/make_synthetic.py``). It is fed to the client by
 monkeypatching :meth:`EcbClient._request` (the single HTTP choke point), or a
 fake ``requests.Session`` is put underneath it.
 """
@@ -45,7 +46,7 @@ def _load(name: str) -> str:
     return (FIXTURES / name).read_text("utf-8")
 
 
-# Data answers by request path (trimmed from live answers, November 2026).
+# Data answers by request path (synthetic, see tests/fixtures/NOTICE.md).
 _DATA = {
     "data/EXR/D.USD.EUR.SP00.A": "exr_daily.csv",
     "data/EXR/Q+A.USD+JPY.EUR.SP00.A": "exr_multi.csv",
@@ -250,7 +251,7 @@ def test_dimensions(client: EcbClient) -> None:
     assert first == {
         "position": 2,
         "dimension": "CURRENCY",
-        "name": "Currency",
+        "name": "Currency (test)",
         "codelist": "CL_CURRENCY",
         "codes": 5,
     }
@@ -262,7 +263,7 @@ def test_codes(client: EcbClient) -> None:
     assert list(currencies.columns) == ["code", "name"]
     assert "USD" in currencies["code"].tolist()
     assert client.codes("EXR", "CURRENCY", search="dollar").to_dict("records") == [
-        {"code": "USD", "name": "US dollar"}
+        {"code": "USD", "name": "Dollar (test)"}
     ]
     assert client.codes("EXR", "unit_mult")["code"].tolist() == ["0", "3", "6"]
     with pytest.raises(ValueError, match="EXR has no dimension 'REF_AREA'"):
@@ -312,7 +313,7 @@ def test_series_long_frame(client: EcbClient, fake: FakeEcb) -> None:
     assert frame["date"].dtype == "datetime64[ns]"
     assert frame["obs_value"].dtype == "float64"
     assert frame["time_period"].tolist() == ["2026-10-30", "2026-11-02", "2026-11-03"]
-    assert frame["obs_value"].tolist() == [1.1172, 1.1216, 1.1179]
+    assert frame["obs_value"].tolist() == [1.2345, 1.2381, 1.2297]
     assert frame["unit"].tolist() == ["USD"] * 3
     assert frame["decimals"].iloc[0] == "4"  # attributes stay text
     assert pd.isna(frame["obs_pre_break"].iloc[0])
@@ -329,7 +330,7 @@ def test_series_quoted_comment_and_codes(client: EcbClient) -> None:
     """Quoted comments with commas survive; codes keep leading zeros."""
     frame = client.series("ICP", "M.U2.N.000000.4.ANR")
     assert frame["icp_item"].tolist() == ["000000"] * 3
-    assert frame["obs_com"].iloc[1].startswith("As of 4 February 2026 onwards")
+    assert frame["obs_com"].iloc[1].startswith("Made-up comment for the tests,")
     assert frame["obs_status"].tolist() == ["E", "A", "A"]
 
 
@@ -483,8 +484,8 @@ def test_wide_shape(client: EcbClient) -> None:
     ]
     assert wide["date"].is_monotonic_increasing
     row = wide.set_index("date").loc[pd.Timestamp("2025-01-01")]
-    assert row["EXR.A.USD.EUR.SP00.A"] == pytest.approx(1.1299831372549)
-    assert row["EXR.Q.USD.EUR.SP00.A"] == pytest.approx(1.0523412698413)
+    assert row["EXR.A.USD.EUR.SP00.A"] == pytest.approx(1.2398765432101)
+    assert row["EXR.Q.USD.EUR.SP00.A"] == pytest.approx(1.2234567890123)
 
 
 def test_tidy_shape(client: EcbClient) -> None:
@@ -495,7 +496,7 @@ def test_tidy_shape(client: EcbClient) -> None:
         "currency_trans", "value", "unit",
     ]  # fmt: skip
     assert tidy["unit"].tolist() == ["EUR millions"] * 2  # UNIT_MULT 6
-    assert tidy["value"].tolist() == [5934983.0, 5945410.0]
+    assert tidy["value"].tolist() == [4321987.0, 4330456.0]
     assert str(tidy["freq"].dtype) == "string"
     rates = client.series("FM", "B.U2.EUR.4F.KR.MRR_FR.LEV", tidy=True)
     assert set(rates["unit"]) == {"PCPA"}
@@ -561,7 +562,7 @@ def test_series_info(client: EcbClient, fake: FakeEcb) -> None:
     """Series descriptions without observations."""
     info = client.series_info("EXR", "M.USD+JPY.EUR.SP00.A")
     assert info["key"].tolist() == ["EXR.M.USD.EUR.SP00.A", "EXR.M.JPY.EUR.SP00.A"]
-    assert info["title"].iloc[1] == "Japanese yen/Euro ECB reference exchange rate"
+    assert info["title"].iloc[1] == "Test rate JPY/EUR"
     assert "time_period" not in info.columns
     assert fake.data_calls()[-1][1] == {"format": "csvdata", "detail": "nodata"}
     assert core._dimension_columns(info) == _EXR_DIMS_LOWER
@@ -789,11 +790,11 @@ def test_writers(client: EcbClient, tmp_path: Path) -> None:
     ).exists()
     written = client.to_json(tmp_path / "a.json", "EXR", key, wide=True)
     records = json.loads(written.read_text("utf-8"))
-    assert records[0]["EXR.D.USD.EUR.SP00.A"] == pytest.approx(1.1172)
+    assert records[0]["EXR.D.USD.EUR.SP00.A"] == pytest.approx(1.2345)
     assert pd.read_parquet(tmp_path / "a.parquet")["obs_value"].tolist() == [
-        1.1172,
-        1.1216,
-        1.1179,
+        1.2345,
+        1.2381,
+        1.2297,
     ]
 
 
@@ -867,7 +868,7 @@ def test_update_csv_lookback(
     # its oldest observation is still picked up.
     path.touch()
     path_key = "data/EXR/D.USD.EUR.SP00.A"
-    fake.answers[path_key] = fake.answers[path_key].replace(",1.1172,", ",1.1000,")
+    fake.answers[path_key] = fake.answers[path_key].replace(",1.2345,", ",1.1000,")
     delta = client.update_csv(path, "EXR", key, tidy=tidy)
     value = "value" if tidy else "obs_value"
     assert delta[value].tolist() == [1.1]
@@ -878,7 +879,7 @@ def test_update_csv_lookback(
         "2026-11-02",
         "2026-11-03",
     ]
-    assert stored[value].tolist() == ["1.1", "1.1216", "1.1179"]
+    assert stored[value].tolist() == ["1.1", "1.2381", "1.2297"]
 
 
 def test_update_csv_lookback_options(
@@ -925,7 +926,7 @@ def test_update_csv_updated_after_revises_and_deletes(
     key = "D.USD.EUR.SP00.A"
     client.update_csv(path, "EXR", key, tidy=tidy)
     # A revision of 2026-11-03 and a deletion of 2026-11-02.
-    fake.updated = _with_delete(fake.updated).replace(",1.1179,", ",1.2000,")
+    fake.updated = _with_delete(fake.updated).replace(",1.2297,", ",1.2000,")
     delta = client.update_csv(path, "EXR", key, updated_after="2026-11-01", tidy=tidy)
     asked = fake.data_calls()[-1][1]
     assert asked["updatedAfter"] == "2026-11-01T00:00:00+00:00"
@@ -934,7 +935,7 @@ def test_update_csv_updated_after_revises_and_deletes(
     assert delta[value].tolist() == [1.2]
     stored = pd.read_csv(path, dtype=str)
     assert stored["date"].str[:10].tolist() == ["2026-10-30", "2026-11-03"]
-    assert stored[value].tolist() == ["1.1172", "1.2"]
+    assert stored[value].tolist() == ["1.2345", "1.2"]
     assert "action" not in stored.columns
 
 
@@ -1000,10 +1001,10 @@ def cli(client: EcbClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> A
 
 def test_cli_browsing(cli: Any) -> None:
     """Dataflows, dimensions, codes and keys."""
-    assert "Exchange Rates" in fire.Fire(cli, command=["dataflows"])
+    assert "Test flow: exchange rates" in fire.Fire(cli, command=["dataflows"])
     assert "HICP" in fire.Fire(cli, command=["dataflows", "--search", "consumer"])
     assert "CL_CURRENCY" in fire.Fire(cli, command=["dimensions", "EXR"])
-    assert "US dollar" in fire.Fire(
+    assert "Dollar (test)" in fire.Fire(
         cli, command=["codes", "EXR", "currency", "--search", "dollar"]
     )
     key = fire.Fire(
@@ -1049,7 +1050,7 @@ def test_cli_series(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
 def test_cli_info(cli: Any, tmp_path: Path) -> None:
     """Series descriptions."""
     text = fire.Fire(cli, command=["info", "EXR", "M.USD+JPY.EUR.SP00.A"])
-    assert "Japanese yen/Euro" in text
+    assert "Test rate JPY/EUR" in text
     assert "title_compl" not in text
     fire.Fire(
         cli, command=["info", "EXR", "M.USD+JPY.EUR.SP00.A", "--out", "info.json"]

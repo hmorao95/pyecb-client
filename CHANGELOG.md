@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Test fixtures: the shortened ECB answers (every `csvdata` answer, the
+  dataflow list and the two EXR structure messages) are replaced by
+  synthetic files of the same layout with made-up values, titles and names,
+  written by `tests/fixtures/make_synthetic.py`. The two 404 error answers
+  stay, whole. `tests/fixtures/NOTICE.md` says which is which. Tests that
+  checked a value or name of a replaced file now check the synthetic one.
+
 - wrapkit is now pinned at
   [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
   v0.2.10). It brings the strict request limit below, and a 429 or 503

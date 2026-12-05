@@ -21,14 +21,16 @@ Layout:
 - `src/pyecb/`: the package (`core.py` is the whole implementation;
   `__init__.py` re-exports; `__main__.py` enables `python -m`).
 - `tests/`: network-mocked pytest suite, plus one test marked `live`.
-  `tests/fixtures/` holds small answers trimmed from the live service:
+  `tests/fixtures/` holds synthetic answers in the service's layout, with
+  made-up values, written by `tests/fixtures/make_synthetic.py` (see its
+  `NOTICE.md`):
   - `csvdata` answers at every frequency (daily, business daily, weekly,
     monthly, quarterly and annual, half-yearly), plus a wildcard, an
     `updatedAfter` delta and a `detail=nodata` listing;
   - the dataflow list;
-  - the EXR structure with its children and with its descendants (code lists
-    cut to a few codes);
-  - two 404 bodies.
+  - the EXR structure with its children and with its descendants (a few
+    codes per code list);
+  - and two 404 bodies, real error answers kept whole (no statistics).
 - `docs/`: Sphinx site (the Docs workflow builds it; Pages deploys only once
   the repo is public).
 - `outputs/`: default destination for CLI extracts (contents gitignored).
@@ -267,7 +269,10 @@ Keep live exploration small and polite: a few filtered requests
   and treats unknown data paths as "no series"; it ignores `startPeriod`, so
   assert on the parameters sent) by monkeypatching
   `EcbClient._request` (the `client` fixture), or pass a `FakeSession`.
-- New fixtures: trim live answers to a few rows; keep them small.
+- New fixtures: never trim or edit a live answer (the ECB's usage policy
+  asks that statistics and metadata be kept unchanged). Add the answer's
+  layout to `tests/fixtures/make_synthetic.py` with made-up values, run it,
+  and list the file in `tests/fixtures/NOTICE.md`. Keep them small.
 - CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
 - Add tests for every new behavior; keep coverage healthy.
 

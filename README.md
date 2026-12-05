@@ -403,6 +403,7 @@ allows free reuse, commercial or not, on these conditions:
 Some series are compiled by others and carry their own terms (HICP, for
 example, comes from Eurostat).
 
-The test fixtures are real ECB answers; their source and changes are in
+The test fixtures are synthetic answers with made-up values, except two
+ECB error answers kept whole; see
 [tests/fixtures/NOTICE.md](tests/fixtures/NOTICE.md). This project is not
 affiliated with or endorsed by the European Central Bank.
