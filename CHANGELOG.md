@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- **Breaking:** Python 3.12 is now the minimum supported version (3.10
+  reached end of life in October 2026); 3.10 and 3.11 users keep the last
+  release that supports them. CI runs on 3.12.
+- Lock refreshed; soupsieve 4.x (security fixes).
 - Test fixtures: the shortened ECB answers (every `csvdata` answer, the
   dataflow list and the two EXR structure messages) are replaced by
   synthetic files of the same layout with made-up values, titles and names,
