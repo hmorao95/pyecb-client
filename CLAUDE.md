@@ -15,5 +15,7 @@ Key reminders for this repo:
 - A malformed query comes back as HTTP 400 with an HTML "access blocked" page;
   it is not a ban. Check the number of key dimensions first.
 - Releases bump the version in `pyproject.toml`, `CITATION.cff`, the README
-  citation and `uv.lock` together; releases are GitHub-only (not on
-  PyPI; `publish.yml` is run by hand).
+  citation and `uv.lock` together; publishing a GitHub release uploads to
+  PyPI (`publish.yml`).
+- Citation and data terms: keep `CITATION.cff`, the README citation and the README
+  "Data and terms" section up to date; never commit or ship ECB data.
