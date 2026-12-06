@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
 
 - A "Data and terms" section in the README (replacing "Data source &
@@ -17,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Published to PyPI as `ecb-api`; wrapkit now comes from PyPI
+  (`wrapkit>=0.4,<0.5`).
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
   reached end of life in October 2026); 3.10 and 3.11 users keep the last
   release that supports them. CI runs on 3.12.
@@ -28,11 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   stay, whole. `tests/fixtures/NOTICE.md` says which is which. Tests that
   checked a value or name of a replaced file now check the synthetic one.
 
-- wrapkit is now pinned at
-  [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
-  v0.2.10). It brings the strict request limit below, and a 429 or 503
-  `Retry-After` is now waited out in full up to 120 s (it used to be cut to
-  30 s); a longer one is not retried.
 - Requests now keep to `RATE_LIMIT`, one per second (the ECB publishes no
   limit). The default `requests_per_second` drops from 2 to 1.
 - `requests_per_second=None` (or `0`) now means one per second; it used to
@@ -179,7 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/ecb-api/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/hmorao95/ecb-api/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/ecb-api/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/hmorao95/ecb-api/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/hmorao95/ecb-api/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/hmorao95/ecb-api/compare/v0.1.1...v0.1.2
