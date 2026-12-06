@@ -1,6 +1,5 @@
 # ecb-api
 
-[![CI](https://github.com/hmorao95/ecb-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/ecb-api/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -361,7 +360,7 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 If you use this wrapper, please cite it (see `CITATION.cff`):
 
 > Morão, H. (2026). *ecb-api* (v0.2.0) [Software].
-> https://github.com/hmorao95/ecb-api
+> https://pypi.org/project/ecb-api/
 
 Please also credit the data source: European Central Bank, ECB Data Portal
 (data.ecb.europa.eu).
