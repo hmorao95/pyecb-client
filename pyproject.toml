@@ -1,5 +1,5 @@
 [project]
-name = "ecb-api"
+name = "pyecb-client"
 version = "0.2.0"
 description = "Python wrapper for the ECB Data Portal (SDMX 2.1): exchange rates, interest rates, HICP and the rest of the European Central Bank's statistics as typed or tidy time series."
 readme = "README.md"
@@ -28,14 +28,14 @@ dependencies = [
 polars = ["polars>=1.0"]
 
 [project.urls]
-Homepage = "https://github.com/hmorao95/ecb-api"
-Repository = "https://github.com/hmorao95/ecb-api"
+Homepage = "https://github.com/hmorao95/pyecb-client"
+Repository = "https://github.com/hmorao95/pyecb-client"
 "Data source" = "https://data.ecb.europa.eu/"
-Changelog = "https://github.com/hmorao95/ecb-api/blob/main/CHANGELOG.md"
-Issues = "https://github.com/hmorao95/ecb-api/issues"
+Changelog = "https://github.com/hmorao95/pyecb-client/blob/main/CHANGELOG.md"
+Issues = "https://github.com/hmorao95/pyecb-client/issues"
 
 [project.scripts]
-ecb-api = "pyecb.core:main"
+pyecb-client = "pyecb.core:main"
 
 [dependency-groups]
 dev = [

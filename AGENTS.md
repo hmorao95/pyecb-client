@@ -5,7 +5,7 @@ may find it useful too.
 
 ## What this is
 
-`ecb-api` is a small, typed Python wrapper for the ECB Data Portal, the
+`pyecb-client` is a small, typed Python wrapper for the ECB Data Portal, the
 European Central Bank's SDMX 2.1 REST web service
 (`https://data-api.ecb.europa.eu/service`). It covers exchange rates, key and
 market interest rates, HICP inflation, money, banking, balance of payments and
@@ -62,7 +62,7 @@ What stays here:
 
 ```bash
 uv sync
-uv run ecb-api --help
+uv run pyecb-client --help
 ```
 
 No API key is needed, and the test suite needs no network.
@@ -279,5 +279,5 @@ Keep live exploration small and polite: a few filtered requests
   `.github/workflows/publish.yml` (`uv build` + `uv publish` via PyPI Trusted
   Publishing, no token), after checking that the tag, `pyproject.toml` and
   `CITATION.cff` versions agree. It can also be run by hand. The PyPI
-  distribution is `ecb-api`; wrapkit comes from PyPI. A Trusted Publisher and the
+  distribution is `pyecb-client`; wrapkit comes from PyPI. A Trusted Publisher and the
   `pypi` environment must exist before the first release.
