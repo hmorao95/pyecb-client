@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
-- Published to PyPI as `ecb-api`; wrapkit now comes from PyPI
+- Renamed to `pyecb-client` (was `ecb-api`): the PyPI distribution, the repository, the console command. The import package stays `pyecb`.
+- Published to PyPI as `pyecb-client`; wrapkit now comes from PyPI
   (`wrapkit>=0.4,<0.5`).
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
   reached end of life in October 2026); 3.10 and 3.11 users keep the last
@@ -178,10 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/ecb-api/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/hmorao95/ecb-api/compare/v0.1.4...v0.2.0
-[0.1.4]: https://github.com/hmorao95/ecb-api/compare/v0.1.3...v0.1.4
-[0.1.3]: https://github.com/hmorao95/ecb-api/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/hmorao95/ecb-api/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/hmorao95/ecb-api/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/hmorao95/ecb-api/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/pyecb-client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/pyecb-client/compare/v0.1.4...v0.2.0
+[0.1.4]: https://github.com/hmorao95/pyecb-client/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/hmorao95/pyecb-client/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/hmorao95/pyecb-client/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/hmorao95/pyecb-client/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/hmorao95/pyecb-client/releases/tag/v0.1.0

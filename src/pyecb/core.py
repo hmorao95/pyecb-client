@@ -44,9 +44,9 @@ Example:
     >>> ecb.series("HICP", "M.U2.N.000000.4D0.ANR", last_n=12, tidy=True)
 
 Command line:
-    ecb-api dataflows --search rate
-    ecb-api series EXR D.USD.EUR.SP00.A --start 2024 --out usd.csv
-    ecb-api update-csv rates.csv FM B.U2.EUR.4F.KR.MRR_FR.LEV --tidy
+    pyecb-client dataflows --search rate
+    pyecb-client series EXR D.USD.EUR.SP00.A --start 2024 --out usd.csv
+    pyecb-client update-csv rates.csv FM B.U2.EUR.4F.KR.MRR_FR.LEV --tidy
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ __all__ = [
 _PACKAGE = "pyecb"
 
 # Distribution name, for the polars install hint.
-_DIST = "ecb-api"
+_DIST = "pyecb-client"
 
 #: Root of the ECB Data Portal web service.
 BASE_URL = "https://data-api.ecb.europa.eu/service"
@@ -129,7 +129,9 @@ _THROTTLE_KEY = "data-api.ecb.europa.eu"
 _AGENCY = "ECB"
 
 # Browser-like User-Agent naming this project.
-_USER_AGENT = user_agent("ecb-api", "0.1", "https://github.com/hmorao95/ecb-api")
+_USER_AGENT = user_agent(
+    "pyecb-client", "0.1", "https://github.com/hmorao95/pyecb-client"
+)
 
 #: What a series key argument accepts: a key string (``D.USD+JPY.EUR.SP00.A``,
 #: empty parts are wildcards), a mapping of dimension ids to a code, a list of
@@ -2051,7 +2053,7 @@ def main() -> None:
     """
     run(
         _Cli,
-        name="ecb-api",
+        name="pyecb-client",
         logger=_log,
         expected=(
             ValueError,

@@ -594,7 +594,7 @@ def test_polars_missing_gives_hint(
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
-    with pytest.raises(ImportError, match=r"ecb-api\[polars\]"):
+    with pytest.raises(ImportError, match=r"pyecb-client\[polars\]"):
         client.series("EXR", "D.USD.EUR.SP00.A", as_polars=True)
 
 
@@ -767,7 +767,7 @@ def test_repeat_requests_are_all_throttled(sleeps: list[float]) -> None:
 def test_default_session() -> None:
     """The default client sends the package User-Agent and names itself."""
     ecb = EcbClient()
-    assert "ecb-api" in str(ecb.session.headers["User-Agent"])
+    assert "pyecb-client" in str(ecb.session.headers["User-Agent"])
     assert repr(ecb) == "EcbClient(timeout=60.0)"
 
 
@@ -1102,7 +1102,7 @@ def test_main_turns_errors_into_exit_code(
 ) -> None:
     """An expected error prints one line and exits 1."""
     monkeypatch.setattr(
-        sys, "argv", ["ecb-api", "series", "EXR", "D.USD", "--start", "June"]
+        sys, "argv", ["pyecb-client", "series", "EXR", "D.USD", "--start", "June"]
     )
     with pytest.raises(SystemExit) as excinfo:
         core.main()
@@ -1132,7 +1132,7 @@ def test_main_exits_cleanly_on_os_and_type_errors(
 ) -> None:
     """A missing output folder or a mistyped argument exits 1 without a traceback."""
     fire.Fire(cli, command=["update-csv", "x.csv", "EXR", "D.USD.EUR.SP00.A"])
-    monkeypatch.setattr(sys, "argv", ["ecb-api", *args])
+    monkeypatch.setattr(sys, "argv", ["pyecb-client", *args])
     with pytest.raises(SystemExit) as excinfo:
         core.main()
     assert excinfo.value.code == 1

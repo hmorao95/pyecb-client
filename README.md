@@ -1,4 +1,4 @@
-# ecb-api
+# pyecb-client
 
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
@@ -47,21 +47,21 @@ No API key is needed.
 You need [uv](https://docs.astral.sh/uv/) installed.
 
 ```bash
-uv add ecb-api      # in a uv project
-pip install ecb-api  # or with pip
+uv add pyecb-client      # in a uv project
+pip install pyecb-client  # or with pip
 ```
 
 For polars output (`as_polars=True`), install the extra:
-`uv add "ecb-api[polars]"` or `pip install "ecb-api[polars]"`.
+`uv add "pyecb-client[polars]"` or `pip install "pyecb-client[polars]"`.
 
 Then, from a uv project (with pip, drop the `uv run` prefix):
 
 ```bash
 # The US dollar reference rate since 2024
-uv run ecb-api series EXR D.USD.EUR.SP00.A --start 2024
+uv run pyecb-client series EXR D.USD.EUR.SP00.A --start 2024
 
 # Euro area HICP inflation, tidy, saved to outputs/
-uv run ecb-api series HICP M.U2.N.000000.4D0.ANR --start 2015 --tidy --out hicp.csv
+uv run pyecb-client series HICP M.U2.N.000000.4D0.ANR --start 2015 --tidy --out hicp.csv
 ```
 
 A bare output filename is written into an `outputs/` folder under the current
@@ -202,7 +202,7 @@ Rows are sorted by the dimensions, then date.
 
 ### Polars
 
-With the extra installed (`ecb-api[polars]`), `as_polars=True` on `series`
+With the extra installed (`pyecb-client[polars]`), `as_polars=True` on `series`
 returns a `polars.DataFrame` in any shape.
 
 ### Incremental updates
@@ -278,23 +278,23 @@ blocked" page, so the error message gives a hint instead of repeating it. A
 
 ## Command line
 
-Every method of the CLI is a subcommand; run `uv run ecb-api --help`.
+Every method of the CLI is a subcommand; run `uv run pyecb-client --help`.
 
 ```bash
-uv run ecb-api dataflows --search interest
-uv run ecb-api dimensions EXR
-uv run ecb-api codes EXR currency --search krona
-uv run ecb-api build-key EXR --dims "freq=M;currency=USD+JPY;currency_denom=EUR"
+uv run pyecb-client dataflows --search interest
+uv run pyecb-client dimensions EXR
+uv run pyecb-client codes EXR currency --search krona
+uv run pyecb-client build-key EXR --dims "freq=M;currency=USD+JPY;currency_denom=EUR"
 
-uv run ecb-api series EXR D.USD.EUR.SP00.A --start 2024 --end 2024-06
-uv run ecb-api series EXR --dims "freq=M;currency=USD+GBP;currency_denom=EUR;exr_type=SP00;exr_suffix=A" --wide
-uv run ecb-api series FM B.U2.EUR.4F.KR.DFR.LEV --tidy --out deposit_rate.xlsx
-uv run ecb-api series EXR M..EUR.SP00.A --last-n 1 --no-attributes
-uv run ecb-api info EXR M..EUR.SP00.A
+uv run pyecb-client series EXR D.USD.EUR.SP00.A --start 2024 --end 2024-06
+uv run pyecb-client series EXR --dims "freq=M;currency=USD+GBP;currency_denom=EUR;exr_type=SP00;exr_suffix=A" --wide
+uv run pyecb-client series FM B.U2.EUR.4F.KR.DFR.LEV --tidy --out deposit_rate.xlsx
+uv run pyecb-client series EXR M..EUR.SP00.A --last-n 1 --no-attributes
+uv run pyecb-client info EXR M..EUR.SP00.A
 
-uv run ecb-api update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --start 2000 --tidy
-uv run ecb-api update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --tidy --lookback-days 1095
-uv run ecb-api update-csv usd.csv EXR D.USD.EUR.SP00.A --updated-after 2026-11-01
+uv run pyecb-client update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --start 2000 --tidy
+uv run pyecb-client update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --tidy --lookback-days 1095
+uv run pyecb-client update-csv usd.csv EXR D.USD.EUR.SP00.A --updated-after 2026-11-01
 ```
 
 `--dims` takes `DIMENSION=CODE` pairs separated by `;`. Printed long frames
@@ -321,10 +321,10 @@ On the command line, two flags work with any command (before or after it):
 
 ```bash
 # Colored log lines on stderr; stdout keeps only the command's output
-uv run ecb-api series EXR D.USD.EUR.SP00.A --start 2024 --log-level info
+uv run pyecb-client series EXR D.USD.EUR.SP00.A --start 2024 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run ecb-api update-csv usd.csv EXR D.USD.EUR.SP00.A --log-file ecb.log
+uv run pyecb-client update-csv usd.csv EXR D.USD.EUR.SP00.A --log-file ecb.log
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
@@ -359,8 +359,8 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 
 If you use this wrapper, please cite it (see `CITATION.cff`):
 
-> Morão, H. (2026). *ecb-api* (v0.2.0) [Software].
-> https://pypi.org/project/ecb-api/
+> Morão, H. (2026). *pyecb-client* (v0.2.0) [Software].
+> https://pypi.org/project/pyecb-client/
 
 Please also credit the data source: European Central Bank, ECB Data Portal
 (data.ecb.europa.eu).

@@ -1,4 +1,4 @@
-# ecb-api
+# pyecb-client
 
 A small, typed Python wrapper for the ECB Data Portal, the European Central
 Bank's SDMX 2.1 web service: exchange rates, interest rates, HICP inflation and
