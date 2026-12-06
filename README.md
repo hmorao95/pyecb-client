@@ -5,8 +5,8 @@
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
-[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](https://keepachangelog.com)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
 A small, typed Python wrapper for the
 [ECB Data Portal](https://data.ecb.europa.eu/), the European Central Bank's
@@ -45,14 +45,19 @@ No API key is needed.
 
 ## Quickstart
 
-You need [git](https://git-scm.com/downloads) and
-[uv](https://docs.astral.sh/uv/) installed.
+You need [uv](https://docs.astral.sh/uv/) installed.
 
 ```bash
-git clone https://github.com/hmorao95/ecb-api.git
-cd ecb-api
-uv sync
+uv add ecb-api      # in a uv project
+pip install ecb-api  # or with pip
+```
 
+For polars output (`as_polars=True`), install the extra:
+`uv add "ecb-api[polars]"` or `pip install "ecb-api[polars]"`.
+
+Then, from a uv project (with pip, drop the `uv run` prefix):
+
+```bash
 # The US dollar reference rate since 2024
 uv run ecb-api series EXR D.USD.EUR.SP00.A --start 2024
 
@@ -60,12 +65,11 @@ uv run ecb-api series EXR D.USD.EUR.SP00.A --start 2024
 uv run ecb-api series HICP M.U2.N.000000.4D0.ANR --start 2015 --tidy --out hicp.csv
 ```
 
-A bare output filename is written into the repo's `outputs/` folder (its
-contents are gitignored). Pass a path with a directory to write elsewhere.
+A bare output filename is written into an `outputs/` folder under the current
+directory (created if needed). Pass a path with a directory to write elsewhere.
 
-The package is not on PyPI. It depends on
-[wrapkit](https://github.com/hmorao95/wrapkit), which is installed from GitHub
-by tag. Install it from a clone (as above) or from GitHub. The import name is
+It depends on [wrapkit](https://pypi.org/project/wrapkit/), which is
+installed with it. The import name is
 `pyecb`.
 
 ## Usage from Python
@@ -354,7 +358,7 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 
 ## Citation
 
-If you use this wrapper, please cite it (see [CITATION.cff](CITATION.cff)):
+If you use this wrapper, please cite it (see `CITATION.cff`):
 
 > Morão, H. (2026). *ecb-api* (v0.2.0) [Software].
 > https://github.com/hmorao95/ecb-api
@@ -364,7 +368,7 @@ Please also credit the data source: European Central Bank, ECB Data Portal
 
 ## Data and terms
 
-The MIT License ([LICENSE](LICENSE)) covers this code only, not the data.
+The MIT License (`LICENSE`) covers this code only, not the data.
 
 Data: [European Central Bank](https://www.ecb.europa.eu/),
 [ECB Data Portal](https://data.ecb.europa.eu/). The ECB's
@@ -381,5 +385,5 @@ example, comes from Eurostat).
 
 The test fixtures are synthetic answers with made-up values, except two
 ECB error answers kept whole; see
-[tests/fixtures/NOTICE.md](tests/fixtures/NOTICE.md). This project is not
+`tests/fixtures/NOTICE.md` in the source repository. This project is not
 affiliated with or endorsed by the European Central Bank.
