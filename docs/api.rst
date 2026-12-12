@@ -1,22 +1,25 @@
 API reference
 =============
 
-Client
-------
+Every name below is also importable from :mod:`pyecb` itself
+(``from pyecb import EcbClient``).
 
-.. autoclass:: pyecb.EcbClient
+Client (``pyecb.client``)
+-------------------------
+
+.. autoclass:: pyecb.client.EcbClient
    :members:
    :undoc-members:
    :show-inheritance:
 
-Keys and periods
-----------------
+Keys and periods (``pyecb.keys``, ``pyecb.periods``)
+----------------------------------------------------
 
-.. autofunction:: pyecb.build_key
+.. autofunction:: pyecb.keys.build_key
 
-.. autofunction:: pyecb.parse_period
+.. autofunction:: pyecb.periods.parse_period
 
-.. data:: pyecb.KeySpec
+.. data:: pyecb.keys.KeySpec
 
    What a ``key`` argument accepts: a key string such as ``D.USD+JPY.EUR.SP00.A``
    (an empty part is a wildcard, ``+`` joins alternatives), a mapping of
@@ -26,18 +29,32 @@ Keys and periods
 Constants
 ---------
 
-.. data:: pyecb.BASE_URL
+.. data:: pyecb.client.BASE_URL
 
    Root of the ECB Data Portal web service,
    ``https://data-api.ecb.europa.eu/service``.
 
-.. data:: pyecb.RATE_LIMIT
+.. data:: pyecb.client.RATE_LIMIT
 
    The request limit every client keeps to: one request per second. The ECB
    publishes no limit, so this is the client's own choice. A client built
    with a faster ``requests_per_second`` raises ``pyecb.RateLimitError``.
 
-Command line
-------------
+Helper modules
+--------------
 
-.. autofunction:: pyecb.main
+These modules hold the client's pure helpers (no HTTP); their functions are
+private.
+
+.. automodule:: pyecb.structure
+
+.. automodule:: pyecb.frames
+
+.. automodule:: pyecb.incremental
+
+Command line (``pyecb.cli``)
+----------------------------
+
+.. autofunction:: pyecb.cli.cli
+
+.. autofunction:: pyecb.cli.main

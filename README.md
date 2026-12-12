@@ -1,11 +1,13 @@
 # pyecb-client
 
 [![Tests](https://github.com/hmorao95/pyecb-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyecb-client/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/pyecb-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/pyecb-client/actions/workflows/docs.yml)
 [![PyPI](https://img.shields.io/pypi/v/pyecb-client.svg)](https://pypi.org/project/pyecb-client/)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
+[![zizmor](https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white)](https://zizmor.sh/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](https://keepachangelog.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
@@ -332,6 +334,58 @@ uv run pyecb-client update-csv usd.csv EXR D.USD.EUR.SP00.A --log-file ecb.log
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
 CLI quiet) or `error`. When a command fails, the full traceback goes to the log
 (visible with `--log-level debug`, always kept in `--log-file`).
+
+## Layout
+
+<!-- docs-layout-start -->
+
+The package follows the [layout shared by every wrapkit-based
+wrapper](https://github.com/hmorao95/wrapkit#wrapper-layout): `client.py` is
+the only module that makes HTTP requests and `cli.py` holds the command line
+and its entry point `pyecb.cli:cli`.
+
+```text
+src/pyecb/
+  __init__.py          Public package interface for `pyecb`.
+  __main__.py          Run the command-line interface as `python -m pyecb`.
+  cli.py               Command-line interface: the `pyecb-client` console
+                       script and `python -m pyecb`.
+  client.py            Client for the ECB Data Portal (SDMX 2.1 REST API).
+  exceptions.py        Exceptions raised by `pyecb`.
+  frames.py            Turning `csvdata` answers into DataFrames: the long,
+                       wide and tidy shapes (no HTTP).
+  incremental.py       Incremental CSV updates: the look-back window, shape
+                       checks, deletions and the upsert (no HTTP).
+  keys.py              Dataflow references and series keys (no HTTP).
+  periods.py           ECB period labels: parsing them into dates, period
+                       bounds and timestamps (no HTTP).
+  structure.py         Reading SDMX-ML 2.1 structure messages: dataflows,
+                       dimensions and codes (no HTTP).
+tests/
+  __init__.py          Tests for pyecb (never the network, but for the
+                       live-marked test).
+  conftest.py          Shared pytest fixtures.
+  fakes.py             Fakes shared by the tests: an in-memory ECB service and
+                       a fake HTTP session.
+  test_cli.py          Tests for `pyecb.cli`: the Fire commands and the entry
+                       point.
+  test_client.py       Tests for `pyecb.client`, never on the network.
+  test_exceptions.py   Tests for `pyecb.exceptions`.
+  test_frames.py       Tests for `pyecb.frames`.
+  test_incremental.py  Tests for `pyecb.incremental`.
+  test_init.py         Tests for `pyecb` itself: the version and the public
+                       names.
+  test_keys.py         Tests for `pyecb.keys`.
+  test_live.py         One live smoke test (opt in with `-m live`).
+  test_main.py         Tests for `pyecb.__main__` (`python -m pyecb`).
+  test_periods.py      Tests for `pyecb.periods`.
+  test_structure.py    Tests for `pyecb.structure`.
+  fixtures/            Recorded or synthetic answers; NOTICE.md gives their
+                       source.
+docs/                  Sphinx site.
+```
+
+<!-- docs-layout-end -->
 
 ## Development
 

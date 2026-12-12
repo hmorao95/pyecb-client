@@ -1,0 +1,243 @@
+"""Turning ``csvdata`` answers into DataFrames: the long, wide and tidy shapes (no HTTP)."""
+
+from __future__ import annotations
+
+import io  # Reads CSV answers from text.
+import math  # Tells NaN cells apart.
+
+# Structure messages are XML only; see _xml for why the standard library is safe here.
+from itertools import starmap  # Pairs each unit with its multiplier.
+
+import pandas as pd  # The tabular data type returned throughout.
+
+# Shared plumbing of the wrappers (logging, retries, frames, CLI).
+from wrapkit.frames import empty_tidy, tidy_frame
+
+from pyecb.periods import _period_start
+
+# The columns the long frame always has besides the dimensions and attributes.
+_KEY = "key"
+_PERIOD = "time_period"
+_DATE = "date"
+_VALUE = "obs_value"
+_ACTION = "action"
+
+
+# The SDMX action of an observation deleted since ``updatedAfter``.
+_DELETE = "Delete"
+
+
+# The words for common UNIT_MULT powers of ten (the ECB's CL_UNIT_MULT names).
+_MULTIPLIERS = {
+    "1": "tens",
+    "2": "hundreds",
+    "3": "thousands",
+    "6": "millions",
+    "9": "billions",
+    "12": "trillions",
+    "-2": "hundredths",
+    "-3": "thousandths",
+}
+
+
+# --------------------------------------------------------------------------- #
+# Frames
+# --------------------------------------------------------------------------- #
+def _read_csv(text: str) -> pd.DataFrame:
+    """
+    Read a ``csvdata`` answer as text, with lower-case column names.
+
+    Only empty cells count as missing: ``NA`` is a code (Namibia).
+
+    Args:
+        text (str): The CSV body; empty for a query without observations.
+
+    Returns:
+        pd.DataFrame: Every column as text (missing cells as NaN).
+    """
+    if not text.strip():
+        return pd.DataFrame()
+    frame = pd.read_csv(
+        io.StringIO(text), dtype=str, keep_default_na=False, na_values=[""]
+    )
+    frame.columns = [str(c).lower() for c in frame.columns]
+    return frame
+
+
+def _dimension_columns(frame: pd.DataFrame) -> list[str]:
+    """
+    Return a long frame's dimension columns.
+
+    In every ``csvdata`` answer the dimensions follow ``KEY``, one per dot-
+    separated part after the dataflow id (``EXR.D.USD.EUR.SP00.A``).
+
+    Args:
+        frame (pd.DataFrame): A long frame (or a raw answer) with ``key``.
+
+    Returns:
+        list[str]: The dimension columns in key order (empty for no rows).
+    """
+    if frame.empty or _KEY not in frame.columns:
+        return []
+    parts = str(frame[_KEY].iloc[0]).count(".")
+    start = list(frame.columns).index(_KEY) + 1
+    return list(frame.columns[start : start + parts])
+
+
+def _typed(text: str) -> pd.DataFrame:
+    """
+    Build the typed long frame from a ``csvdata`` answer.
+
+    One row per series and observation: ``key``, the dimensions, the raw
+    ``time_period`` label, ``date`` (the period start), ``obs_value`` (float)
+    and every attribute as text, under the ECB's names in lower case. Rows are
+    sorted by key, then date.
+
+    Args:
+        text (str): The CSV body.
+
+    Returns:
+        pd.DataFrame: The rows (empty, without columns, for no observations).
+    """
+    frame = _read_csv(text)
+    if frame.empty or _PERIOD not in frame.columns:
+        return frame
+    labels = frame[_PERIOD].astype(str)
+    starts = {label: _period_start(label) for label in labels.unique()}
+    dates = pd.to_datetime(labels.map(starts)).astype("datetime64[ns]")
+    frame.insert(list(frame.columns).index(_PERIOD) + 1, _DATE, dates)
+    if _VALUE in frame.columns:
+        frame[_VALUE] = pd.to_numeric(frame[_VALUE], errors="coerce").astype("float64")
+    return frame.sort_values([_KEY, _DATE], kind="stable").reset_index(drop=True)
+
+
+def _cell(value: object) -> str:
+    """
+    Return a cell as trimmed text, with missing values as ``""``.
+
+    Args:
+        value (object): A cell (text, NaN, ``pd.NA`` or ``None``).
+
+    Returns:
+        str: The text.
+    """
+    if (
+        value is None
+        or value is pd.NA
+        or (isinstance(value, float) and math.isnan(value))
+    ):
+        return ""
+    return str(value).strip()
+
+
+def _unit_label(unit: object, mult: object) -> object:
+    """
+    Combine ``UNIT`` and ``UNIT_MULT`` into the tidy ``unit``.
+
+    Args:
+        unit (object): The ``UNIT`` code (``EUR``, ``PCPA``) or NaN.
+        mult (object): The ``UNIT_MULT`` power of ten (``6``) or NaN.
+
+    Returns:
+        object: ``EUR`` for a multiplier of 0 or none, ``EUR millions`` for
+        6, ``EUR x 10^5`` for a power without a word; NA without a unit.
+    """
+    code, power = _cell(unit), _cell(mult)
+    if not code:
+        return pd.NA
+    if power in {"", "0"}:
+        return code
+    word = _MULTIPLIERS.get(power, f"x 10^{power}")
+    return f"{code} {word}"
+
+
+def _deleted(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return the observations an ``updatedAfter`` answer marks as deleted.
+
+    Args:
+        frame (pd.DataFrame): A long frame.
+
+    Returns:
+        pd.DataFrame: The ``action == "Delete"`` rows, without ``action``.
+    """
+    if _ACTION not in frame.columns:
+        return frame.iloc[0:0]
+    gone = frame[frame[_ACTION].eq(_DELETE).to_numpy()]
+    return gone.drop(columns=_ACTION)
+
+
+def _live(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Drop the observations an ``updatedAfter`` answer marks as deleted.
+
+    Args:
+        frame (pd.DataFrame): A long frame.
+
+    Returns:
+        pd.DataFrame: The frame without ``action == "Delete"`` rows.
+    """
+    if _ACTION not in frame.columns:
+        return frame
+    return frame[frame[_ACTION].ne(_DELETE).to_numpy()]
+
+
+def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Reshape a long frame to the tidy shape.
+
+    Columns ``date``, the key's dimensions (lower case), ``value`` and
+    ``unit`` (``UNIT`` with ``UNIT_MULT`` folded in, see :func:`_unit_label`).
+    Deleted observations are left out. Rows are sorted by the dimensions,
+    then date.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame.
+
+    Returns:
+        pd.DataFrame: The tidy frame.
+    """
+    dims = _dimension_columns(frame)
+    frame = _live(frame)
+    if frame.empty:
+        return empty_tidy(dims)
+    mult = (
+        frame["unit_mult"]
+        if "unit_mult" in frame.columns
+        else pd.Series(pd.NA, index=frame.index)
+    )
+    units = (
+        list(starmap(_unit_label, zip(frame["unit"], mult, strict=True)))
+        if "unit" in frame.columns
+        else [pd.NA] * len(frame)
+    )
+    long = pd.DataFrame(
+        {
+            _DATE: frame[_DATE].to_numpy(),
+            **{d: frame[d].to_numpy() for d in dims},
+            "value": frame[_VALUE].to_numpy(),
+            "unit": units,
+        }
+    )
+    return tidy_frame(long, dims)
+
+
+def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Pivot a long frame to one column per series key.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame.
+
+    Returns:
+        pd.DataFrame: ``date`` and one float column per key, sorted by date.
+        Deleted observations are left out.
+    """
+    frame = _live(frame)
+    if frame.empty:
+        return pd.DataFrame({_DATE: pd.Series(dtype="datetime64[ns]")})
+    wide = frame.pivot_table(
+        index=_DATE, columns=_KEY, values=_VALUE, aggfunc="last", dropna=False
+    )
+    wide.columns.name = None
+    return wide.reset_index()
