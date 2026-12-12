@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 ### Changed
 
 - Code moved to the standard wrapper layout: `core.py` is split into `client.py` (`EcbClient` and the limit), `exceptions.py` (wrapkit's `RateLimitError`), `keys.py` (dataflows, `KeySpec`, `build_key`), `periods.py` (`parse_period`), `structure.py` (structure messages), `frames.py` (the long, wide and tidy shapes), `incremental.py` (`update_csv` helpers) and `cli.py` (the Fire CLI). The console script now targets `pyecb.cli:cli`, and `pyecb.__version__` gives the version. Public imports from `pyecb` and the `pyecb-client` command are unchanged.
@@ -14,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `pyproject.toml`, `uv.lock` and the GitHub workflows; `.editorconfig`, a
   pull-request template and "Writing for human readers" and "Code review"
   sections in `AGENTS.md` are added. No change to the package.
+
+### Removed
+
+- The `pyecb.core` module, whose code moved to the modules listed
+  above. It was never documented; import from `pyecb` instead.
 
 ### Security
 
@@ -194,7 +201,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/pyecb-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyecb-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/pyecb-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/pyecb-client/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/hmorao95/pyecb-client/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/hmorao95/pyecb-client/compare/v0.1.2...v0.1.3
