@@ -1,6 +1,6 @@
 [project]
 name = "pyecb-client"
-version = "0.2.0"
+version = "0.3.0"
 description = "Python wrapper for the ECB Data Portal (SDMX 2.1): exchange rates, interest rates, HICP and the rest of the European Central Bank's statistics as typed or tidy time series."
 readme = "README.md"
 requires-python = ">=3.12"
