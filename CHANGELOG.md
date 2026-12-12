@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Code moved to the standard wrapper layout: `core.py` is split into `client.py` (`EcbClient` and the limit), `exceptions.py` (wrapkit's `RateLimitError`), `keys.py` (dataflows, `KeySpec`, `build_key`), `periods.py` (`parse_period`), `structure.py` (structure messages), `frames.py` (the long, wide and tidy shapes), `incremental.py` (`update_csv` helpers) and `cli.py` (the Fire CLI). The console script now targets `pyecb.cli:cli`, and `pyecb.__version__` gives the version. Public imports from `pyecb` and the `pyecb-client` command are unchanged.
 - Maintenance: pre-commit hooks are pinned to commit SHAs and also check
   `pyproject.toml`, `uv.lock` and the GitHub workflows; `.editorconfig`, a
   pull-request template and "Writing for human readers" and "Code review"

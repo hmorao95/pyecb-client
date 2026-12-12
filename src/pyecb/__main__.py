@@ -1,14 +1,10 @@
 """
-Module entry point enabling ``python -m pyecb``.
+Run the command-line interface as ``python -m pyecb``.
 
-Running the package as a module delegates to :func:`pyecb.core.main`, which
-launches the Fire-generated command-line interface, the same as the
-``pyecb-client`` console script.
+The ``pyecb-client`` console script runs the same :func:`pyecb.cli.cli`.
 """
 
-from __future__ import annotations
-
-from pyecb.core import main
+from pyecb.cli import cli
 
 if __name__ == "__main__":
-    main()
+    cli()

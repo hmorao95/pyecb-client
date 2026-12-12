@@ -1,11 +1,9 @@
-"""Unit tests for :mod:`pyecb`.
+"""
+Tests for :mod:`pyecb.client`, never on the network.
 
-The tests never touch the network: a small in-memory ECB service answers the
-client with synthetic structure messages and ``csvdata`` answers in the
-ECB Data Portal's layout, with made-up values (``tests/fixtures``, written by
-``tests/fixtures/make_synthetic.py``). It is fed to the client by
-monkeypatching :meth:`EcbClient._request` (the single HTTP choke point), or a
-fake ``requests.Session`` is put underneath it.
+The fake service is fed to the client by monkeypatching
+:meth:`EcbClient._request` (the single HTTP choke point), or a fake
+``requests.Session`` is put underneath it.
 """
 
 from __future__ import annotations
@@ -13,209 +11,35 @@ from __future__ import annotations
 import builtins
 import datetime as dt
 import json
-import logging
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import fire
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-import requests
 
 from pyecb import (
     BASE_URL,
     RATE_LIMIT,
     EcbClient,
     RateLimitError,
-    build_key,
-    core,
-    parse_period,
+    frames,
+    incremental,
+)
+from pyecb import client as client_module
+from tests.fakes import (
+    _EXR_DIMS,
+    _EXR_DIMS_LOWER,
+    FakeEcb,
+    FakeResponse,
+    FakeSession,
+    _load,
+    _session_client,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-FIXTURES = Path(__file__).parent / "fixtures"
-
-
-def _load(name: str) -> str:
-    """Read one fixture as text."""
-    return (FIXTURES / name).read_text("utf-8")
-
-
-# Data answers by request path (synthetic, see tests/fixtures/NOTICE.md).
-_DATA = {
-    "data/EXR/D.USD.EUR.SP00.A": "exr_daily.csv",
-    "data/EXR/Q+A.USD+JPY.EUR.SP00.A": "exr_multi.csv",
-    "data/EXR/M..EUR.SP00.A": "exr_wildcard.csv",
-    "data/EXR/M.USD+JPY.EUR.SP00.A": "exr_nodata.csv",
-    "data/ICP/M.U2.N.000000.4.ANR": "icp_monthly.csv",
-    "data/FM/B.U2.EUR.4F.KR.MRR_FR.LEV": "fm_business.csv",
-    "data/ILM/W.U2.C.T000000.Z5.Z01": "ilm_weekly.csv",
-    "data/SAFE/H.U2.SME.A.0.0.0.Q0B....": "safe_halfyear.csv",
-}
-
-
-# --------------------------------------------------------------------------- #
-# A fake ECB service
-# --------------------------------------------------------------------------- #
-class FakeEcb:
-    """An in-memory stand-in for the ECB Data Portal."""
-
-    def __init__(self) -> None:
-        """Set up the fake."""
-        self.answers: dict[str, str] = {k: _load(v) for k, v in _DATA.items()}
-        self.updated = _load("exr_updated.csv")
-        self.calls: list[tuple[str, dict[str, str]]] = []
-
-    def data_calls(self) -> list[tuple[str, dict[str, str]]]:
-        """The data requests so far."""
-        return [(p, q) for p, q in self.calls if p.startswith("data/")]
-
-    def request(self, path: str, params: Any = (), *, missing_ok: bool = False) -> str:
-        """Answer one request like the service would."""
-        query = dict(params)
-        self.calls.append((path, query))
-        if path == "dataflow/ECB":
-            return _load("dataflows.xml")
-        if path == "dataflow/ECB/EXR/latest":
-            if query["references"] == "descendants":
-                return _load("structure_exr.xml")
-            return _load("structure_exr_children.xml")
-        if "updatedAfter" in query and path == "data/EXR/D.USD.EUR.SP00.A":
-            return self.updated
-        if path in self.answers:
-            return self.answers[path]
-        if missing_ok:
-            return ""
-        msg = f"ECB API error (HTTP 404) for {path}: No results found."
-        raise RuntimeError(msg)
-
-
-@pytest.fixture(autouse=True)
-def _close_cli_log_handlers() -> Iterator[None]:
-    """Remove the handlers a CLI run attached, so no log file stays open."""
-    yield
-    logger = logging.getLogger("pyecb")
-    for handler in list(logger.handlers):
-        if getattr(handler, core._CLI_HANDLER_FLAG, False):
-            logger.removeHandler(handler)
-            handler.close()
-    logger.setLevel(logging.NOTSET)
-
-
-@pytest.fixture
-def fake() -> FakeEcb:
-    """The fake service behind the ``client`` fixture."""
-    return FakeEcb()
-
-
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, fake: FakeEcb) -> EcbClient:
-    """A client answered by the fake service."""
-    monkeypatch.setattr(
-        EcbClient,
-        "_request",
-        lambda self, path, params=(), *, missing_ok=False: fake.request(
-            path, params, missing_ok=missing_ok
-        ),
-    )
-    return EcbClient(requests_per_second=None)
-
-
-# --------------------------------------------------------------------------- #
-# Periods
-# --------------------------------------------------------------------------- #
-@pytest.mark.parametrize(
-    ("label", "expected"),
-    [
-        ("2025", "2025-01-01"),
-        ("2026-S1", "2026-01-01"),
-        ("2026-s2", "2026-07-01"),
-        ("2024-Q3", "2024-07-01"),
-        ("2025-12", "2025-12-01"),
-        ("2026-W43", "2026-10-19"),  # the ISO week's Monday
-        ("2026-W01", "2025-12-29"),
-        ("2026-11-03", "2026-11-03"),
-    ],
-)
-def test_parse_period(label: str, expected: str) -> None:
-    """Each frequency's label maps to the first day of its period."""
-    assert parse_period(label) == pd.Timestamp(expected)
-
-
-@pytest.mark.parametrize(
-    "label", ["2024-13", "2024Q2", "2025-W53", "2024-02-30", "24", "2024-H1"]
-)
-def test_parse_period_rejects(label: str) -> None:
-    """Labels the ECB does not write are rejected."""
-    with pytest.raises(ValueError, match="Cannot parse period"):
-        parse_period(label)
-
-
-def test_bounds_and_timestamps() -> None:
-    """Bounds keep the ECB's labels; dates become ISO days; stamps get an offset."""
-    assert core._bound(None, "start") is None
-    assert core._bound(" 2024-q2 ", "start") == "2024-Q2"
-    assert core._bound(dt.date(2024, 6, 3), "start") == "2024-06-03"
-    assert (
-        core._bound(dt.datetime(2024, 6, 3, 15, 0, tzinfo=dt.UTC), "end")
-        == "2024-06-03"
-    )
-    with pytest.raises(ValueError, match=r"end='June' is not a period"):
-        core._bound("June", "end")
-    assert core._timestamp("2026-11-02") == "2026-11-02T00:00:00+00:00"
-    assert core._timestamp(dt.date(2026, 11, 2)) == "2026-11-02T00:00:00+00:00"
-    aware = dt.datetime(2026, 11, 2, 14, 15, tzinfo=dt.timezone(dt.timedelta(hours=1)))
-    assert core._timestamp(aware) == "2026-11-02T14:15:00+01:00"
-    for bad in ("soon", ""):
-        with pytest.raises(ValueError, match="is not a timestamp"):
-            core._timestamp(bad)
-
-
-# --------------------------------------------------------------------------- #
-# Keys
-# --------------------------------------------------------------------------- #
-_EXR_DIMS = ["FREQ", "CURRENCY", "CURRENCY_DENOM", "EXR_TYPE", "EXR_SUFFIX"]
-_EXR_DIMS_LOWER = [d.lower() for d in _EXR_DIMS]
-
-
-def test_build_key() -> None:
-    """Keys follow the dimension order; missing dimensions are wildcards."""
-    assert build_key(_EXR_DIMS, {"freq": "d", "Currency": ["USD", "jpy"]}) == (
-        "D.USD+JPY..."
-    )
-    assert build_key(_EXR_DIMS, {"CURRENCY_DENOM": "EUR", "currency": None}) == (
-        "..EUR.."
-    )
-    assert build_key(_EXR_DIMS, {"currency": "USD+JPY", "exr_type": []}) == (
-        ".USD+JPY..."
-    )
-    assert build_key(_EXR_DIMS, {}) == "...."
-    with pytest.raises(ValueError, match=r"Unknown dimension\(s\) REF_AREA"):
-        build_key(_EXR_DIMS, {"ref_area": "U2"})
-
-
-def test_build_key_scalar_codes() -> None:
-    """A code that is not text (an int, a numpy int) is one code, not a list."""
-    assert build_key(_EXR_DIMS, {"freq": "d", "currency": 5}) == "D.5..."
-    assert build_key(_EXR_DIMS, {"currency": np.int64(7)}) == ".7..."
-
-
-def test_key_and_flow_text() -> None:
-    """Keys and flows are upper-cased and checked."""
-    assert core._key_text(" d.usd.eur.sp00.a ") == "D.USD.EUR.SP00.A"
-    assert core._key_text("M..EUR.SP00.A") == "M..EUR.SP00.A"
-    with pytest.raises(ValueError, match="is not a series key"):
-        core._key_text("D.USD/../EUR")
-    assert core._flow_ref("exr") == "EXR"
-    assert core._flow_ref("ECB,EXR,1.0") == "ECB,EXR,1.0"
-    assert core._flow_id("ecb,exr,1.0") == "EXR"
-    with pytest.raises(ValueError, match="is not a dataflow id"):
-        core._flow_ref("EXR/D")
+    pass
 
 
 def test_client_build_key(client: EcbClient, fake: FakeEcb) -> None:
@@ -279,27 +103,6 @@ def test_structure_memo(client: EcbClient, fake: FakeEcb) -> None:
     assert fake.calls == [("dataflow/ECB/EXR/latest", {"references": "descendants"})]
 
 
-def test_structure_errors() -> None:
-    """A message without a data structure, or no XML at all, is an error."""
-    with pytest.raises(RuntimeError, match="no data structure for EXR"):
-        core._parse_structure(_load("dataflows.xml"), "EXR")
-    with pytest.raises(RuntimeError, match="not XML"):
-        core._xml("<html>oops")
-
-
-def test_name_fallbacks() -> None:
-    """A name falls back to the first name, then the id."""
-    no_english = core._xml(
-        '<x xmlns:com="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common" id="X">'
-        '<com:Name xml:lang="de">Wechselkurse</com:Name></x>'
-    )
-    assert core._name(no_english) == "Wechselkurse"
-    assert core._name(core._xml('<x id="X"/>')) == "X"
-
-
-# --------------------------------------------------------------------------- #
-# The long frame
-# --------------------------------------------------------------------------- #
 def test_series_long_frame(client: EcbClient, fake: FakeEcb) -> None:
     """The long frame: key, dimensions, period, date, value, attributes."""
     frame = client.series("exr", "d.usd.eur.sp00.a", start="2026-10", last_n=3)
@@ -517,25 +320,6 @@ def test_tidy_without_attributes(client: EcbClient, fake: FakeEcb) -> None:
     assert tidy["value"].tolist() == [1.1193]
 
 
-@pytest.mark.parametrize(
-    ("unit", "mult", "expected"),
-    [
-        ("EUR", "6", "EUR millions"),
-        ("EUR", "0", "EUR"),
-        ("PCPA", float("nan"), "PCPA"),
-        ("EUR", "5", "EUR x 10^5"),
-        ("EUR", "-3", "EUR thousandths"),
-        (float("nan"), "6", pd.NA),
-        ("", "0", pd.NA),
-        (None, None, pd.NA),
-    ],
-)
-def test_unit_label(unit: object, mult: object, expected: object) -> None:
-    """UNIT_MULT folds into the unit."""
-    result = core._unit_label(unit, mult)
-    assert result is pd.NA if expected is pd.NA else result == expected
-
-
 def _with_delete(text: str) -> str:
     """Mark the first observation of an updatedAfter answer as deleted."""
     lines = text.splitlines()
@@ -565,12 +349,7 @@ def test_series_info(client: EcbClient, fake: FakeEcb) -> None:
     assert info["title"].iloc[1] == "Test rate JPY/EUR"
     assert "time_period" not in info.columns
     assert fake.data_calls()[-1][1] == {"format": "csvdata", "detail": "nodata"}
-    assert core._dimension_columns(info) == _EXR_DIMS_LOWER
-
-
-def test_dimension_columns_of_empty_frame() -> None:
-    """No rows, no dimensions."""
-    assert core._dimension_columns(pd.DataFrame()) == []
+    assert frames._dimension_columns(info) == _EXR_DIMS_LOWER
 
 
 def test_polars_output(client: EcbClient) -> None:
@@ -596,53 +375,6 @@ def test_polars_missing_gives_hint(
     monkeypatch.setattr(builtins, "__import__", fake_import)
     with pytest.raises(ImportError, match=r"pyecb-client\[polars\]"):
         client.series("EXR", "D.USD.EUR.SP00.A", as_polars=True)
-
-
-# --------------------------------------------------------------------------- #
-# HTTP layer
-# --------------------------------------------------------------------------- #
-class FakeResponse:
-    """A minimal stand-in for :class:`requests.Response`."""
-
-    def __init__(self, status: int, body: Any = None, text: str = "") -> None:
-        """Set up the fake."""
-        self.status_code = status
-        self._body = body
-        self.text = text if body is None else json.dumps(body)
-        self.content = self.text.encode("utf-8")
-        self.reason = "Reason"
-        self.headers: dict[str, str] = {}
-
-    def json(self) -> Any:
-        """Return the decoded body, or fail like a non-JSON answer."""
-        if self._body is None:
-            msg = "not JSON"
-            raise ValueError(msg)
-        return self._body
-
-
-class FakeSession:
-    """Answers GETs from a queue of responses and records the calls."""
-
-    def __init__(self, *responses: FakeResponse) -> None:
-        """Set up the fake."""
-        self.responses = list(responses)
-        self.calls: list[dict[str, Any]] = []
-        self.headers: dict[str, str] = {}
-
-    def get(self, url: str, **kwargs: Any) -> FakeResponse:
-        """Return the next queued response."""
-        self.calls.append({"url": url, **kwargs})
-        return self.responses.pop(0)
-
-
-def _session_client(session: FakeSession, **kwargs: Any) -> EcbClient:
-    """Build a client on a fake session (the throttle's sleeps are recorded)."""
-    return EcbClient(
-        requests_per_second=None,
-        session=cast("requests.Session", session),
-        **kwargs,
-    )
 
 
 def test_request_decodes_utf8_and_never_caches() -> None:
@@ -771,9 +503,6 @@ def test_default_session() -> None:
     assert repr(ecb) == "EcbClient(timeout=60.0)"
 
 
-# --------------------------------------------------------------------------- #
-# Writers and incremental updates
-# --------------------------------------------------------------------------- #
 def test_writers(client: EcbClient, tmp_path: Path) -> None:
     """CSV, Excel, Parquet and JSON."""
     key = "D.USD.EUR.SP00.A"
@@ -831,7 +560,9 @@ def _no_writes(monkeypatch: pytest.MonkeyPatch) -> None:
         msg = "the file should not be rewritten"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(core, "write_frame", refuse)
+    # The client writes a new extract; incremental rewrites a stored one.
+    monkeypatch.setattr(client_module, "write_frame", refuse)
+    monkeypatch.setattr(incremental, "write_frame", refuse)
 
 
 @pytest.mark.parametrize("tidy", [False, True])
@@ -904,13 +635,6 @@ def test_update_csv_lookback_from_earliest_series(
     assert fake.data_calls()[-1][1]["startPeriod"] == "2025-01-01"
 
 
-def test_lookback_start_without_dates(tmp_path: Path) -> None:
-    """A stored header without rows gives no start."""
-    path = tmp_path / "empty.csv"
-    path.write_text("key,date,obs_value\n", "utf-8")
-    assert core._lookback_start(path, 730, tidy=False) is None
-
-
 @pytest.mark.parametrize("tidy", [False, True])
 def test_update_csv_updated_after_revises_and_deletes(
     client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
@@ -980,238 +704,3 @@ def test_update_csv_shape_mismatch(client: EcbClient, tmp_path: Path) -> None:
         client.update_csv(tmp_path / "long.csv", "EXR", "D.USD.EUR.SP00.A", tidy=True)
     with pytest.raises(ValueError, match="not wide=True"):
         client.update_csv(path, "EXR", "D.USD.EUR.SP00.A", wide=True)
-
-
-# --------------------------------------------------------------------------- #
-# Command line
-# --------------------------------------------------------------------------- #
-@pytest.fixture
-def cli(client: EcbClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
-    """The CLI class, building the fake-backed client, run from ``tmp_path``."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(core, "EcbClient", lambda: client)
-    return core._Cli
-
-
-def test_cli_browsing(cli: Any) -> None:
-    """Dataflows, dimensions, codes and keys."""
-    assert "Test flow: exchange rates" in fire.Fire(cli, command=["dataflows"])
-    assert "HICP" in fire.Fire(cli, command=["dataflows", "--search", "consumer"])
-    assert "CL_CURRENCY" in fire.Fire(cli, command=["dimensions", "EXR"])
-    assert "Dollar (test)" in fire.Fire(
-        cli, command=["codes", "EXR", "currency", "--search", "dollar"]
-    )
-    key = fire.Fire(
-        cli, command=["build-key", "EXR", "--dims", "freq=D;currency=USD+JPY"]
-    )
-    assert key == "D.USD+JPY..."
-
-
-def test_cli_series(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
-    """Series in each shape, printed or written."""
-    text = fire.Fire(
-        cli, command=["series", "EXR", "D.USD.EUR.SP00.A", "--start", "2026-10"]
-    )
-    assert "obs_value" in text
-    assert "title_compl" not in text  # only the main columns are printed
-    assert fake.data_calls()[-1][1]["startPeriod"] == "2026-10"
-    assert "EUR millions" in fire.Fire(
-        cli, command=["series", "ILM", "W.U2.C.T000000.Z5.Z01", "--tidy"]
-    )
-    wide = fire.Fire(cli, command=["series", "EXR", "Q+A.USD+JPY.EUR.SP00.A", "--wide"])
-    assert "EXR.Q.USD.EUR.SP00.A" in wide
-    fire.Fire(
-        cli,
-        command=["series", "EXR", "--dims", "freq=M;currency_denom=EUR;exr_type=SP00;exr_suffix=A",
-                 "--last-n", "1", "--no-attributes"],
-    )  # fmt: skip
-    assert fake.data_calls()[-1] == (
-        "data/EXR/M..EUR.SP00.A",
-        {"format": "csvdata", "lastNObservations": "1", "detail": "dataonly"},
-    )
-    status = fire.Fire(
-        cli, command=["series", "ICP", "M.U2.N.000000.4.ANR", "--out", "hicp.csv"]
-    )
-    assert status.endswith(f"-> {Path('outputs') / 'hicp.csv'}")
-    stored = pd.read_csv(tmp_path / "outputs" / "hicp.csv", dtype=str)
-    assert stored["icp_item"].tolist() == ["000000"] * 3
-    assert (
-        fire.Fire(cli, command=["series", "EXR", "D.XXX.EUR.SP00.A"])
-        == "No observations."
-    )
-
-
-def test_cli_info(cli: Any, tmp_path: Path) -> None:
-    """Series descriptions."""
-    text = fire.Fire(cli, command=["info", "EXR", "M.USD+JPY.EUR.SP00.A"])
-    assert "Test rate JPY/EUR" in text
-    assert "title_compl" not in text
-    fire.Fire(
-        cli, command=["info", "EXR", "M.USD+JPY.EUR.SP00.A", "--out", "info.json"]
-    )
-    assert (
-        "title_compl" in json.loads((tmp_path / "outputs" / "info.json").read_text())[0]
-    )
-
-
-def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
-    """Update-csv creates, then reports nothing new."""
-    command = [
-        "update-csv",
-        "usd.csv",
-        "EXR",
-        "D.USD.EUR.SP00.A",
-        "--start",
-        "2026-10",
-        "--tidy",
-    ]
-    status = fire.Fire(cli, command=command)
-    assert status == f"Wrote 3 new/revised rows -> {Path('outputs') / 'usd.csv'}"
-    status = fire.Fire(cli, command=[*command, "--updated-after", "2026-11-01"])
-    assert status.startswith("Wrote 0 new/revised rows")
-    assert fake.data_calls()[-1][1]["updatedAfter"] == "2026-11-01T00:00:00+00:00"
-    plain = [
-        "update-csv",
-        "usd.csv",
-        "EXR",
-        "D.USD.EUR.SP00.A",
-        "--lookback-days",
-        "3",
-        "--tidy",
-    ]
-    assert fire.Fire(cli, command=plain).startswith("Wrote 0 new/revised rows")
-    assert fake.data_calls()[-1][1] == {
-        "format": "csvdata",
-        "startPeriod": "2026-10-31",
-    }
-
-
-def test_dims_parsing() -> None:
-    """The --dims argument."""
-    assert core._dims(None) is None
-    assert core._dims("FREQ=D; currency = USD+JPY,;") == {
-        "FREQ": "D",
-        "currency": "USD+JPY",
-    }
-    with pytest.raises(ValueError, match="DIMENSION=CODE pairs"):
-        core._dims("FREQ")
-
-
-def test_main_turns_errors_into_exit_code(
-    cli: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """An expected error prints one line and exits 1."""
-    monkeypatch.setattr(
-        sys, "argv", ["pyecb-client", "series", "EXR", "D.USD", "--start", "June"]
-    )
-    with pytest.raises(SystemExit) as excinfo:
-        core.main()
-    assert excinfo.value.code == 1
-    assert "Error: start='June' is not a period" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    ("args", "message"),
-    [
-        (
-            ["update-csv", "nodir/x.csv", "EXR", "D.USD.EUR.SP00.A"],
-            "Error: Cannot save file into a non-existent directory",
-        ),
-        (
-            ["update-csv", "x.csv", "EXR", "D.USD.EUR.SP00.A", "--lookback-days", "a"],
-            "Error: lookback_days must be a whole number of days, got 'a'.",
-        ),
-    ],
-)
-def test_main_exits_cleanly_on_os_and_type_errors(
-    cli: Any,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    args: list[str],
-    message: str,
-) -> None:
-    """A missing output folder or a mistyped argument exits 1 without a traceback."""
-    fire.Fire(cli, command=["update-csv", "x.csv", "EXR", "D.USD.EUR.SP00.A"])
-    monkeypatch.setattr(sys, "argv", ["pyecb-client", *args])
-    with pytest.raises(SystemExit) as excinfo:
-        core.main()
-    assert excinfo.value.code == 1
-    assert message in capsys.readouterr().err
-
-
-def test_main_runs_and_logs_to_file(
-    cli: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The log file collects the fetch summary."""
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "x",
-            "series",
-            "EXR",
-            "D.USD.EUR.SP00.A",
-            "--log-file",
-            "run.log",
-            "--log-level",
-            "info",
-        ],
-    )
-    core.main()
-    log = (tmp_path / "outputs" / "run.log").read_text("utf-8")
-    assert "EXR/D.USD.EUR.SP00.A: fetched 3 rows" in log
-
-
-def test_main_columns() -> None:
-    """The printed columns of the long shape."""
-    frame = pd.DataFrame(
-        columns=[
-            "key",
-            "freq",
-            "time_period",
-            "date",
-            "obs_value",
-            "unit",
-            "title_compl",
-        ]
-    )
-    assert core._main_columns(frame) == ["key", "time_period", "obs_value", "unit"]
-
-
-# --------------------------------------------------------------------------- #
-# Packaging
-# --------------------------------------------------------------------------- #
-def test_version_matches_citation() -> None:
-    """The version in pyproject.toml and CITATION.cff agree."""
-    root = Path(__file__).resolve().parents[1]
-    pyproject = (root / "pyproject.toml").read_text("utf-8")
-    citation = (root / "CITATION.cff").read_text("utf-8")
-    version = pyproject.split('version = "', 1)[1].split('"', 1)[0]
-    assert f'version: "{version}"' in citation
-
-
-# --------------------------------------------------------------------------- #
-# Live smoke test (opt in with -m live)
-# --------------------------------------------------------------------------- #
-@pytest.mark.live
-def test_live_exchange_rates_and_structure() -> None:
-    """Live: the USD rate, a quarterly wide frame and the EXR key order."""
-    ecb = EcbClient()
-    usd = ecb.series("EXR", "D.USD.EUR.SP00.A", start="2024-01-02", end="2024-01-05")
-    assert usd["time_period"].tolist() == [
-        "2024-01-02",
-        "2024-01-03",
-        "2024-01-04",
-        "2024-01-05",
-    ]
-    assert set(usd["unit"]) == {"USD"}
-    wide = ecb.series(
-        "EXR", {"freq": "Q", "currency": ["USD", "JPY"], "currency_denom": "EUR",
-                "exr_type": "SP00", "exr_suffix": "A"},
-        start="2024-Q1", end="2024", wide=True,
-    )  # fmt: skip
-    assert wide.shape == (4, 3)
-    assert wide["date"].tolist() == [
-        pd.Timestamp(f"2024-{m:02d}-01") for m in (1, 4, 7, 10)
-    ]
-    assert ecb.series("EXR", "D.XXX.EUR.SP00.A").empty

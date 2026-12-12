@@ -18,9 +18,24 @@ python-fire CLI. There is no response cache.
 
 Layout:
 
-- `src/pyecb/`: the package (`core.py` is the whole implementation;
-  `__init__.py` re-exports; `__main__.py` enables `python -m`).
-- `tests/`: network-mocked pytest suite, plus one test marked `live`.
+- `src/pyecb/`: the package.
+  - `__init__.py` re-exports the public names and defines `__version__`.
+  - `client.py`: the `EcbClient` client, the limit and the error text; the
+    only module that makes HTTP requests.
+  - `exceptions.py`: wrapkit's `RateLimitError`, re-exported.
+  - `keys.py`: dataflow references, `KeySpec` and `build_key`.
+  - `periods.py`: period labels (`parse_period`), bounds and timestamps.
+  - `structure.py`: SDMX-ML structure messages.
+  - `frames.py`: `csvdata` answers into the long, wide and tidy shapes.
+  - `incremental.py`: the look-back window, deletions and upsert of
+    `update_csv`.
+  - `cli.py`: the Fire CLI, `main()` and `cli()`, the console-script entry
+    point (`pyecb-client = "pyecb.cli:cli"`).
+  - `__main__.py` enables `python -m pyecb`.
+  `client` may import the helper modules, never `cli`.
+- `tests/`: network-mocked pytest suite, one `test_<module>.py` per module,
+  shared fakes in `tests/fakes.py` and fixtures in `tests/conftest.py`, plus
+  one test marked `live` (in `test_live.py`).
   `tests/fixtures/` holds synthetic answers in the service's layout, with
   made-up values, written by `tests/fixtures/make_synthetic.py` (see its
   `NOTICE.md`):
@@ -262,7 +277,7 @@ Keep live exploration small and polite: a few filtered requests
 
 ## Tests
 
-- Feed the fake service in `tests/test_pyecb.py` (`FakeEcb.request`, which
+- Feed the fake service in `tests/fakes.py` (`FakeEcb.request`, which
   routes paths to fixtures, answers `updatedAfter` with the delta fixture
   and treats unknown data paths as "no series"; it ignores `startPeriod`, so
   assert on the parameters sent) by monkeypatching
@@ -271,7 +286,8 @@ Keep live exploration small and polite: a few filtered requests
   asks that statistics and metadata be kept unchanged). Add the answer's
   layout to `tests/fixtures/make_synthetic.py` with made-up values, run it,
   and list the file in `tests/fixtures/NOTICE.md`. Keep them small.
-- CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(cli._Cli, command=[...])`; they
+  patch `pyecb.cli.EcbClient`.
 - Add tests for every new behavior; keep coverage healthy.
 
 ## Citation and data terms
@@ -319,13 +335,13 @@ package.
 - **Commit as the repo owner.** Do not skip hooks or bypass signing.
 - **Releasing** (SemVer):
   1. Move the `[Unreleased]` changelog items under a new version.
-  2. Bump the version in `pyproject.toml`, `CITATION.cff`, the README
-     citation and `uv.lock` (`uv lock`).
+  2. Bump the version in `pyproject.toml`, `src/pyecb/__init__.py`,
+     `CITATION.cff`, the README citation and `uv.lock` (`uv lock`).
   3. Commit, push and wait for CI.
   4. Run `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
 - Publishing: a published GitHub release runs
   `.github/workflows/publish.yml` (`uv build` + `uv publish` via PyPI Trusted
-  Publishing, no token), after checking that the tag, `pyproject.toml` and
-  `CITATION.cff` versions agree. It can also be run by hand. The PyPI
+  Publishing, no token), after checking that the tag, `pyproject.toml`,
+  `CITATION.cff` and `__version__` agree. It can also be run by hand. The PyPI
   distribution is `pyecb-client`; wrapkit comes from PyPI. A Trusted Publisher and the
   `pypi` environment must exist before the first release.
