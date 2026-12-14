@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-14
+
 ### Security
 
 - Requires wrapkit 0.5 (was 0.4.0 or later), which carries wrapkit 0.4.1's
@@ -210,7 +212,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite with fixtures trimmed from live answers, one
   opt-in live test, Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/pyecb-client/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyecb-client/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/hmorao95/pyecb-client/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hmorao95/pyecb-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/pyecb-client/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/hmorao95/pyecb-client/compare/v0.1.3...v0.1.4
