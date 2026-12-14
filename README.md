@@ -415,7 +415,7 @@ The package needs Python 3.12 or later. In a clone, `uv sync` uses Python
 
 If you use this wrapper, please cite it (see `CITATION.cff`):
 
-> Morão, H. (2026). *pyecb-client* (v0.3.0) [Software].
+> Morão, H. (2026). *pyecb-client* (v0.3.1) [Software].
 > https://pypi.org/project/pyecb-client/
 
 Please also credit the data source: European Central Bank, ECB Data Portal

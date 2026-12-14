@@ -33,7 +33,7 @@ from pyecb.keys import KeySpec, build_key
 from pyecb.periods import parse_period
 
 #: The package version (also in pyproject.toml and CITATION.cff).
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "BASE_URL",
