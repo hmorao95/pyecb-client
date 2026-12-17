@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- `EcbClient` is built on wrapkit's `BaseClient` (`wrapkit.client`), which
+  now provides the session handling, the User-Agent, the timeout, the
+  retries and the throttle. The ECB's error handling is the `_check` hook;
+  the "no series" 404 is still read by `_request` (`missing_ok`). No cache
+  folder is passed, so nothing is stored on disk. The constructor, methods,
+  return values, exceptions and their messages, the limit, `repr` and the
+  CLI are unchanged. Small differences:
+  - `EcbClient` can be used as a context manager and has `close()`, which
+    closes a session the client created; `session` is now a read-only
+    property, and the client gains `base_url`, `user_agent` and `retries`
+    attributes;
+  - a caller's session that still has requests' stock User-Agent
+    (`python-requests/...`) now sends the client's instead; a session with
+    its own User-Agent keeps it, as before;
+  - the User-Agent names the installed version (`pyecb-client/0.3.1`, was
+    `pyecb-client/0.1`);
+  - a connection error is re-raised as the same `requests` exception type,
+    without the original chained to it.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
