@@ -11,6 +11,9 @@ Client (``pyecb.client``)
    :members:
    :undoc-members:
    :show-inheritance:
+   :exclude-members: distribution, project_url, default_base_url,
+      default_timeout, rate_limit, throttle_key, retry_policy, logger,
+      response_encoding, force_user_agent
 
 Keys and periods (``pyecb.keys``, ``pyecb.periods``)
 ----------------------------------------------------

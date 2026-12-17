@@ -20,8 +20,11 @@ Layout:
 
 - `src/pyecb/`: the package.
   - `__init__.py` re-exports the public names and defines `__version__`.
-  - `client.py`: the `EcbClient` client, the limit and the error text; the
-    only module that makes HTTP requests.
+  - `client.py`: the `EcbClient` client, a subclass of wrapkit's
+    `BaseClient` (which brings the session, `close` and `with`, the
+    User-Agent, the timeout, the retries and the throttle), with the ECB's
+    own parts declared as settings and the `_check` hook, the limit and the
+    error text; the only module that makes HTTP requests.
   - `exceptions.py`: wrapkit's `RateLimitError`, re-exported.
   - `keys.py`: dataflow references, `KeySpec` and `build_key`.
   - `periods.py`: period labels (`parse_period`), bounds and timestamps.
@@ -51,8 +54,9 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-pinned by git tag in `pyproject.toml`. It provides:
+a PyPI dependency (`wrapkit>=0.7,<0.8`). It provides:
 
+- the client base class (`wrapkit.client.BaseClient`);
 - the package logger and the CLI log handlers;
 - retries, the throttle and the User-Agent;
 - the tidy frame and polars conversion;
@@ -264,8 +268,14 @@ Keep live exploration small and polite: a few filtered requests
 - **Typing**: `mypy --strict` and `ty` must pass; annotate everything.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff `EM`).
 - **HTTP**: every request goes through the single `EcbClient._request` choke
-  point. It handles retries, UTF-8 decoding, the "no series" 404
-  (`missing_ok`) and ECB error messages. Tests mock that method (or put a
+  point. It calls `BaseClient._send`, which waits on the throttle, retries
+  (429, 5xx and dropped connections) and runs `EcbClient._check`: every HTTP
+  error but the "no series" 404 becomes a short `RuntimeError`. `_request`
+  then reads that 404 (`missing_ok`) and decodes the body as UTF-8 itself
+  (`response_encoding = None`). The base class adds the User-Agent only when
+  the session has none or requests' stock one (`force_user_agent = False`),
+  so a caller's session keeps its own; the client's own session carries it.
+  No `cache_dir` is passed, so `BaseClient`'s cache stays off. Tests mock that method (or put a
   fake session underneath); never hit the network in the default test run.
 - **XML**: structure messages are parsed with the standard library
   (`_xml`); the ignore comments there explain why that is safe.
@@ -282,6 +292,10 @@ Keep live exploration small and polite: a few filtered requests
   and treats unknown data paths as "no series"; it ignores `startPeriod`, so
   assert on the parameters sent) by monkeypatching
   `EcbClient._request` (the `client` fixture), or pass a `FakeSession`.
+- `tests/conftest.py` loads `wrapkit.testing` (`pytest_plugins`); its autouse
+  `sleeps` fixture turns on `wrapkit_sleeps` (sleeps recorded, not slept; the
+  clock moves only by them) and `wrapkit_fresh_throttles` (fresh throttle
+  state); `cli_logger_fixture` undoes any CLI logging setup after each test.
 - New fixtures: never trim or edit a live answer (the ECB's usage policy
   asks that statistics and metadata be kept unchanged). Add the answer's
   layout to `tests/fixtures/make_synthetic.py` with made-up values, run it,

@@ -2,52 +2,43 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from wrapkit import http
+from wrapkit.testing import cli_logger_fixture
 
 from pyecb import EcbClient
 from pyecb import cli as cli_module
 from tests.fakes import FakeEcb
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
+
+# wrapkit's fixtures: fresh throttles, recorded sleeps, CLI logger reset.
+pytest_plugins = ["wrapkit.testing"]
 
 
 @pytest.fixture(autouse=True)
-def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
     """
     Record wrapkit's sleeps instead of sleeping, on a fresh request budget.
 
     Every client shares one throttle state per key, so the state is cleared
     for each test; the throttle then spaces requests by recorded sleeps, and
-    the suite runs no slower.
+    the suite runs no slower (the clock moves only by the recorded sleeps).
 
     Args:
-        monkeypatch (pytest.MonkeyPatch): Patches ``time.sleep`` in wrapkit.
+        wrapkit_fresh_throttles (None): Clears the shared throttle state.
+        wrapkit_sleeps (list[float]): The recorded sleeps.
 
     Returns:
         list[float]: The sleeps requested, in seconds.
     """
-    http._SHARED.clear()
-    slept: list[float] = []
-    monkeypatch.setattr("wrapkit.http.time.sleep", slept.append)
-    return slept
+    return wrapkit_sleeps
 
 
-@pytest.fixture(autouse=True)
-def _close_cli_log_handlers() -> Iterator[None]:
-    """Remove the handlers a CLI run attached, so no log file stays open."""
-    yield
-    logger = logging.getLogger("pyecb")
-    for handler in list(logger.handlers):
-        if getattr(handler, cli_module._CLI_HANDLER_FLAG, False):
-            logger.removeHandler(handler)
-            handler.close()
-    logger.setLevel(logging.NOTSET)
+# Remove the handlers a CLI run attached, so no log file stays open.
+_close_cli_log_handlers = cli_logger_fixture("pyecb", cli_module._CLI_HANDLER_FLAG)
 
 
 @pytest.fixture

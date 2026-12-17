@@ -50,23 +50,17 @@ import numbers  # Accepts numpy integers where ints are.
 # Structure messages are XML only; see _xml for why the standard library is safe here.
 from collections.abc import Mapping  # Keys and code lists.
 from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 
 import pandas as pd  # The tabular data type returned throughout.
-import requests  # HTTP client for the ECB web service.
 
-# Shared plumbing of the wrappers (logging, retries, frames, CLI).
+# Shared plumbing of the wrappers (client base, retries, frames, CLI).
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import (
-    RateLimit,
-    RetryPolicy,
-    Throttle,
-    get_with_retries,
-    user_agent,
-)
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.incremental import read_existing, select_new
 from wrapkit.io import write_frame
-from wrapkit.log import loggable, package_logger
+from wrapkit.log import package_logger
 
 from pyecb.frames import _ACTION, _deleted, _live, _read_csv, _to_tidy, _to_wide, _typed
 from pyecb.incremental import (
@@ -88,6 +82,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     import polars as pl
+    import requests  # HTTP client for the ECB web service.
     from wrapkit.io import FrameFormat
 
     from pyecb.keys import KeySpec
@@ -118,12 +113,6 @@ RATE_LIMIT = RateLimit(
 _THROTTLE_KEY = "data-api.ecb.europa.eu"
 
 
-# Browser-like User-Agent naming this project.
-_USER_AGENT = user_agent(
-    "pyecb-client", "0.1", "https://github.com/hmorao95/pyecb-client"
-)
-
-
 # A 404 detail that means "the query matched nothing" (not an unknown dataflow).
 _NO_SERIES = "No Series was returned"
 
@@ -136,14 +125,15 @@ _log = package_logger(_PACKAGE)
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
-class EcbClient:
+class EcbClient(BaseClient):
     """
     Client for the ECB Data Portal.
 
     One instance lists dataflows, describes their dimensions and codes, builds
     series keys and pulls series into typed DataFrames. Network access and
     retries are handled internally; every call goes to the service and no
-    answer is stored on disk. No API key is needed.
+    answer is stored on disk. No API key is needed. Use it as a context
+    manager, or call :meth:`close`, to close a session the client created.
 
     Args:
         timeout (float): Per-request timeout in seconds.
@@ -156,6 +146,21 @@ class EcbClient:
             connection, with exponential back-off.
         session (requests.Session | None): Optional pre-configured session.
     """
+
+    distribution = _DIST
+    project_url = "https://github.com/hmorao95/pyecb-client"
+    default_base_url = BASE_URL
+    default_timeout = 60.0
+    rate_limit = RATE_LIMIT
+    throttle_key = _THROTTLE_KEY
+    retry_policy = RetryPolicy()
+    logger = _log
+    # Bodies are decoded here: the answers are UTF-8 without a charset in
+    # Content-Type, where requests would assume ISO-8859-1.
+    response_encoding = None
+    # A caller's session keeps its own User-Agent, as it always has; the
+    # client's is sent only when the session has requests' stock one.
+    force_user_agent = False
 
     def __init__(
         self,
@@ -175,33 +180,50 @@ class EcbClient:
             max_retries (int): Retries for 429/5xx answers and transport errors.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
-        self.timeout = timeout
-        self._policy = RetryPolicy(max_retries=max_retries)
-        if session is None:
-            session = requests.Session()
-            session.headers["User-Agent"] = _USER_AGENT
-        self.session = session
-        self._throttle = Throttle(
-            requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
+        # BaseClient owns the session (closed by close() and ``with`` when it
+        # created it), the User-Agent, the timeout, the retries and the
+        # throttle. It is given no cache folder: nothing is stored on disk.
+        super().__init__(
+            timeout=timeout,
+            requests_per_second=requests_per_second,
+            max_retries=max_retries,
+            session=session,
         )
+        if session is None:
+            # The client's own session carries the User-Agent itself.
+            self.session.headers["User-Agent"] = self.user_agent
         # Per-process, in-memory memos of the dataflow list and structure
         # messages (reference metadata every key lookup needs); nothing is
         # written to disk.
         self._flows: pd.DataFrame | None = None
         self._structures: dict[tuple[str, bool], _Structure] = {}
 
-    def __repr__(self) -> str:
-        """
-        Describe the client.
-
-        Returns:
-            str: ``EcbClient(timeout=...)``.
-        """
-        return f"EcbClient(timeout={self.timeout!r})"
-
     # ------------------------------------------------------------------ #
     # HTTP
     # ------------------------------------------------------------------ #
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Turn an HTTP error into a short message, except a "no series" 404.
+
+        A 404 "No Series was returned" means the query matched nothing; it is
+        left to :meth:`_request`, which answers ``""`` for it when asked to.
+
+        Args:
+            resp (requests.Response): The answer.
+            label (str): The path, for the message.
+
+        Raises:
+            RuntimeError: If the service answers with another HTTP error.
+        """
+        if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
+            return
+        detail = _error_text(resp)
+        if resp.status_code == 404 and detail.startswith(_NO_SERIES):  # ruff: ignore[magic-value-comparison] - HTTP 404
+            return
+        msg = f"ECB API error (HTTP {resp.status_code}) for {label}: {detail}"
+        raise RuntimeError(msg)
+
     def _request(
         self,
         path: str,
@@ -229,24 +251,12 @@ class EcbClient:
         Raises:
             RuntimeError: If the service answers with an HTTP error.
         """
-        url = f"{BASE_URL}/{path}"
-        _log.debug("GET %s %s", path, loggable(params, ()))
-        resp = get_with_retries(
-            self.session,
-            url,
-            policy=self._policy,
-            throttle=self._throttle,
-            logger=_log,
-            label=path,
-            params=list(params),
-            timeout=self.timeout,
-        )
-        if resp.status_code >= 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
-            detail = _error_text(resp)
-            if missing_ok and resp.status_code == 404 and detail.startswith(_NO_SERIES):  # ruff: ignore[magic-value-comparison] - HTTP 404
+        resp = self._send("GET", path, params=list(params), label=path)
+        if resp.status_code == 404:  # ruff: ignore[magic-value-comparison] - HTTP 404, "no series" (see _check)
+            if missing_ok:
                 _log.debug("No series for %s", path)
                 return ""
-            msg = f"ECB API error (HTTP {resp.status_code}) for {path}: {detail}"
+            msg = f"ECB API error (HTTP 404) for {path}: {_error_text(resp)}"
             raise RuntimeError(msg)
         # The answers are UTF-8 without a charset in Content-Type, where
         # requests would assume ISO-8859-1.

@@ -18,6 +18,9 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
+import requests
+from wrapkit.testing import FakeResponse as WrapkitResponse
+from wrapkit.testing import FakeSession as WrapkitSession
 
 from pyecb import (
     BASE_URL,
@@ -434,13 +437,13 @@ def test_http_errors_are_short() -> None:
         ecb._request("data/EXR/D.USD")
 
 
-def test_retries_on_server_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 503 is retried."""
-    monkeypatch.setattr("wrapkit.http.time.sleep", lambda _s: None)
+def test_retries_on_server_errors(sleeps: list[float]) -> None:
+    """A 503 is retried, after a back-off."""
     session = FakeSession(FakeResponse(503, None, "busy"), FakeResponse(200, text="ok"))
     ecb = _session_client(session, max_retries=2)
     assert ecb._request("data/X/Y") == "ok"
     assert len(session.calls) == 2
+    assert sleeps == [1.0]
 
 
 def test_rate_limit_default_and_ceiling() -> None:
@@ -469,11 +472,11 @@ def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
     assert not sleeps  # the first request never waits
     other = _session_client(second, max_retries=1)
     assert other._request("data/X/B") == "b"
-    # Two throttle waits of about 1 s (the second client's first attempt and
-    # its retry) plus the retry's back-off.
-    throttled = [s for s in sleeps if s == pytest.approx(1.0, abs=0.05)]
-    assert len(throttled) >= 2
-    assert len(sleeps) == 3
+    # The second client's first attempt waits 1 s behind the first client's
+    # request; the retry's 1 s back-off already spaces the retry, so the
+    # throttle adds no wait (the test clock moves only by the sleeps).
+    assert sleeps == [1.0, 1.0]
+    assert len(second.calls) == 2
 
 
 def test_retry_after_is_honoured(sleeps: list[float]) -> None:
@@ -501,6 +504,37 @@ def test_default_session() -> None:
     ecb = EcbClient()
     assert "pyecb-client" in str(ecb.session.headers["User-Agent"])
     assert repr(ecb) == "EcbClient(timeout=60.0)"
+    assert repr(EcbClient(timeout=5)) == "EcbClient(timeout=5)"
+
+
+def test_callers_session_keeps_its_user_agent() -> None:
+    """A caller's own User-Agent is kept; requests' stock one is replaced."""
+    custom = WrapkitSession(WrapkitResponse(text="a"))
+    custom.headers["User-Agent"] = "custom/1.0"
+    EcbClient(session=custom)._request("dataflow/ECB")
+    assert "headers" not in custom.calls[0][2]
+    stock = WrapkitSession(WrapkitResponse(text="b"))
+    EcbClient(session=stock)._request("dataflow/ECB")
+    assert "pyecb-client" in stock.calls[0][2]["headers"]["User-Agent"]
+
+
+def test_close_and_context_manager(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client closes a session it made, never a caller's."""
+    closed: list[bool] = []
+    with EcbClient() as ecb:
+        monkeypatch.setattr(ecb.session, "close", lambda: closed.append(True))
+    assert closed
+    theirs = WrapkitSession()
+    with EcbClient(session=theirs):
+        pass
+    assert not theirs.closed
+
+
+def test_transport_error_is_raised_as_its_type() -> None:
+    """A dropped connection, once retries are spent, keeps its requests type."""
+    session = WrapkitSession(requests.ConnectionError("down"))
+    with pytest.raises(requests.ConnectionError, match="down"):
+        EcbClient(session=session, max_retries=0)._request("data/X/Y")
 
 
 def test_writers(client: EcbClient, tmp_path: Path) -> None:
