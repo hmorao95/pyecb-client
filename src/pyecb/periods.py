@@ -1,23 +1,23 @@
 """
-ECB period labels: parsing them into dates, period bounds and timestamps (no HTTP).
+This module handles ECB period labels: parsing them into dates, period bounds and timestamps (no HTTP).
 
 Labels are ``2024``, ``2024-S1``, ``2024-Q3``, ``2024-07``, ``2024-W27`` and
 ``2024-07-01``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt  # File times and the updatedAfter timestamp.
-import re  # Validates keys, flows and period labels.
+import datetime as dt  # For dates, file times and the updatedAfter timestamp
+import re  # For the period label patterns
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For timestamps, offsets and missing values
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    from collections.abc import Callable
+    from collections.abc import Callable  # For the label parser table type hint
 
 
 # Period labels as the ECB writes them, by frequency.
@@ -54,7 +54,7 @@ _LENGTHS: tuple[tuple[re.Pattern[str], pd.DateOffset], ...] = (
 # --------------------------------------------------------------------------- #
 def _period_start(label: object) -> pd.Timestamp | None:
     """
-    Return the first day of an ECB period label, or ``None`` if it is not one.
+    This function returns the first day of an ECB period label, or ``None`` if it is not one.
 
     Args:
         label (object): A label such as ``2024``, ``2024-S2``, ``2024-Q3``,
@@ -76,7 +76,7 @@ def _period_start(label: object) -> pd.Timestamp | None:
 
 def parse_period(label: str) -> pd.Timestamp:
     """
-    Turn an ECB period label into the first day of the period.
+    This function turns an ECB period label into the first day of the period.
 
     The labels follow the frequency: ``2024`` (annual), ``2024-S1`` (half-year),
     ``2024-Q2`` (quarter), ``2024-06`` (month), ``2024-W23`` (ISO week, which
@@ -103,7 +103,7 @@ def parse_period(label: str) -> pd.Timestamp:
 
 def _period_after(label: str) -> pd.Timestamp:
     """
-    Return the first day after the period of an ECB period label.
+    This function returns the first day after the period of an ECB period label.
 
     An end bound covers its whole period: ``end="2024"`` runs to the end of
     2024, so the day after is 2025-01-01.
@@ -122,7 +122,7 @@ def _period_after(label: str) -> pd.Timestamp:
 
 def _bound(value: str | dt.date | None, name: str) -> str | None:
     """
-    Check a ``start``/``end`` argument and return it as the ECB expects it.
+    This function checks a ``start``/``end`` argument and returns it as the ECB expects it.
 
     Args:
         value (str | dt.date | None): A period label or a date.
@@ -151,7 +151,7 @@ def _bound(value: str | dt.date | None, name: str) -> str | None:
 
 def _timestamp(value: str | dt.date) -> str:
     """
-    Format an ``updated_after`` argument as an ISO 8601 timestamp with offset.
+    This function formats an ``updated_after`` argument as an ISO 8601 timestamp with offset.
 
     Args:
         value (str | dt.date): A timestamp, a date or text pandas parses; a

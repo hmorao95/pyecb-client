@@ -1,5 +1,5 @@
 """
-Command-line interface: the ``pyecb-client`` console script and ``python -m pyecb``.
+This module provides the command-line interface: the ``pyecb-client`` console script and ``python -m pyecb``.
 
 A small :class:`_Cli` facade over :class:`~pyecb.client.EcbClient` that
 `python-fire <https://github.com/google/python-fire>`_ turns into subcommands.
@@ -12,28 +12,33 @@ Command line:
     pyecb-client update-csv rates.csv FM B.U2.EUR.4F.KR.MRR_FR.LEV --tidy
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io  # Reconfigures redirected output to UTF-8.
-import re  # Validates keys, flows and period labels.
-import sys  # The standard streams.
+import io  # For reconfiguring redirected output to UTF-8
+import re  # For splitting the --dims argument
+import sys  # For the standard streams
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import requests  # HTTP client for the ECB web service.
+import requests  # For network errors reported as one line
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
-from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
-from wrapkit.io import write_frame
-from wrapkit.log import configure_logging
+from wrapkit.cli import (
+    as_text,  # For CSV text
+    resolve_out,  # For output paths
+    run,  # For running Fire
+    set_parse_fns,  # For Fire's parsers
+)
+from wrapkit.io import write_frame  # For writing frames to files
+from wrapkit.log import configure_logging  # For attaching the CLI log handlers
 
-from pyecb.client import EcbClient, _log
-from pyecb.frames import _KEY, _PERIOD, _VALUE
-from pyecb.incremental import _LOOKBACK_DAYS
+from pyecb.client import EcbClient, _log  # For the client and package logger
+from pyecb.frames import _KEY, _PERIOD, _VALUE  # For the key, period and value columns
+from pyecb.incremental import _LOOKBACK_DAYS  # For the default look-back window
 
 if TYPE_CHECKING:
-    import pandas as pd
+    import pandas as pd  # For the DataFrame type hint
 
 
 # Columns the CLI prints for the long shape, when present.
@@ -46,7 +51,7 @@ _CLI_HANDLER_FLAG = "_pyecb_cli_handler"
 
 def _main_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Pick the columns the CLI prints for a long frame.
+    This function picks the columns the CLI prints for a long frame.
 
     Args:
         frame (pd.DataFrame): A long frame.
@@ -81,7 +86,7 @@ _RAW_TEXT_ARGS = (
 
 def _dims(value: str | None) -> dict[str, str] | None:
     """
-    Parse the CLI's ``--dims`` argument.
+    This function parses the CLI's ``--dims`` argument.
 
     Args:
         value (str | None): ``FREQ=D;CURRENCY=USD+JPY`` (``,`` also separates
@@ -109,7 +114,7 @@ def _dims(value: str | None) -> dict[str, str] | None:
 
 class _Cli:
     """
-    Command-line facade over :class:`EcbClient`, exposed through python-fire.
+    This class is a command-line facade over :class:`EcbClient`, exposed through python-fire.
 
     Each method becomes a subcommand. Tables are returned as text; with
     ``--out`` the result is written instead (the suffix picks CSV, Excel,
@@ -122,7 +127,7 @@ class _Cli:
 
     def __init__(self, log_level: str = "WARNING", log_file: str | None = None) -> None:
         """
-        Set up CLI logging and a default :class:`EcbClient`.
+        This method sets up CLI logging and a default :class:`EcbClient`.
 
         Tests replace ``EcbClient`` with a client fed by a fake service.
 
@@ -144,7 +149,7 @@ class _Cli:
     @staticmethod
     def _show(frame: pd.DataFrame, out: str | None, *, long: bool = False) -> str:
         """
-        Render a frame as text, or write it to ``out``.
+        This method renders a frame as text, or writes it to ``out``.
 
         Args:
             frame (pd.DataFrame): The result.
@@ -166,7 +171,7 @@ class _Cli:
 
     def dataflows(self, search: str | None = None, out: str | None = None) -> str:
         """
-        List the ECB's dataflows.
+        This method lists the ECB's dataflows.
 
         Args:
             search (str | None): Text to look for in the id or name.
@@ -179,7 +184,7 @@ class _Cli:
 
     def dimensions(self, flow: str) -> str:
         """
-        Describe a dataflow's key dimensions.
+        This method describes a dataflow's key dimensions.
 
         Args:
             flow (str): The dataflow id.
@@ -197,7 +202,7 @@ class _Cli:
         out: str | None = None,
     ) -> str:
         """
-        List the codes of a dimension or coded attribute.
+        This method lists the codes of a dimension or coded attribute.
 
         Args:
             flow (str): The dataflow id.
@@ -212,7 +217,7 @@ class _Cli:
 
     def build_key(self, flow: str, dims: str | None = None) -> str:
         """
-        Build a series key from dimension values.
+        This method builds a series key from dimension values.
 
         Args:
             flow (str): The dataflow id.
@@ -240,7 +245,7 @@ class _Cli:
         no_attributes: bool = False,
     ) -> str:
         """
-        Fetch series and print them or write them to ``out``.
+        This method fetches series and prints them or writes them to ``out``.
 
         Args:
             flow (str): The dataflow id.
@@ -275,7 +280,7 @@ class _Cli:
         out: str | None = None,
     ) -> str:
         """
-        Describe the series a key matches, without observations.
+        This method describes the series a key matches, without observations.
 
         Args:
             flow (str): The dataflow id.
@@ -307,7 +312,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Incrementally update a CSV and report the row count.
+        This method incrementally updates a CSV and reports the row count.
 
         Args:
             path (str): CSV to create or update; a bare name goes to ``outputs/``.
@@ -341,7 +346,7 @@ set_parse_fns(_Cli, dict.fromkeys(_RAW_TEXT_ARGS, str))
 
 def main() -> None:
     """
-    Run the Fire-generated command-line interface.
+    This function runs the Fire-generated command-line interface.
 
     An expected error (bad key, period or argument type, unknown dimension,
     missing output folder, HTTP failure) prints a concise ``Error: ...``
@@ -365,7 +370,7 @@ def main() -> None:
 
 def _utf8_pipes() -> None:
     """
-    Write UTF-8 to stdout and stderr when they are pipes or files.
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so text outside it piped to another program or redirected to a
@@ -381,7 +386,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    Run the ``pyecb-client`` console script (and ``python -m pyecb``).
+    This function runs the ``pyecb-client`` console script (and ``python -m pyecb``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0

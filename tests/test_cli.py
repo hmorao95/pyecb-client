@@ -1,25 +1,25 @@
-"""Tests for :mod:`pyecb.cli`: the Fire commands and the entry point."""
+"""This module tests :mod:`pyecb.cli`: the Fire commands and the entry point."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import sys
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import json  # For reading the info command's JSON output
+import sys  # For swapping sys.argv in the entry-point tests
+from pathlib import Path  # For output file paths
+from typing import TYPE_CHECKING, Any  # For type-only imports and untyped fixtures
 
-import fire
-import pandas as pd
-import pytest
+import fire  # For running CLI commands through Fire
+import pandas as pd  # For building and reading frames
+import pytest  # For parametrize, raises, capsys and monkeypatch
 
-from pyecb import cli as cli_module
-from tests.fakes import FakeEcb
+from pyecb import cli as cli_module  # For the CLI module under test
+from tests.fakes import FakeEcb  # For the fake service
 
 if TYPE_CHECKING:
     pass
 
 
 def test_cli_browsing(cli: Any) -> None:
-    """Dataflows, dimensions, codes and keys."""
+    """This function checks that dataflows, dimensions, codes and keys are shown."""
     assert "Test flow: exchange rates" in fire.Fire(cli, command=["dataflows"])
     assert "HICP" in fire.Fire(cli, command=["dataflows", "--search", "consumer"])
     assert "CL_CURRENCY" in fire.Fire(cli, command=["dimensions", "EXR"])
@@ -33,7 +33,7 @@ def test_cli_browsing(cli: Any) -> None:
 
 
 def test_cli_series(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
-    """Series in each shape, printed or written."""
+    """This function checks that series come out in each shape, printed or written."""
     text = fire.Fire(
         cli, command=["series", "EXR", "D.USD.EUR.SP00.A", "--start", "2026-10"]
     )
@@ -67,7 +67,7 @@ def test_cli_series(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
 
 
 def test_cli_info(cli: Any, tmp_path: Path) -> None:
-    """Series descriptions."""
+    """This function checks that ``info`` prints series descriptions."""
     text = fire.Fire(cli, command=["info", "EXR", "M.USD+JPY.EUR.SP00.A"])
     assert "Test rate JPY/EUR" in text
     assert "title_compl" not in text
@@ -80,7 +80,7 @@ def test_cli_info(cli: Any, tmp_path: Path) -> None:
 
 
 def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
-    """Update-csv creates, then reports nothing new."""
+    """This function checks that update-csv creates, then reports nothing new."""
     command = [
         "update-csv",
         "usd.csv",
@@ -112,7 +112,7 @@ def test_cli_update_csv(cli: Any, tmp_path: Path, fake: FakeEcb) -> None:
 
 
 def test_dims_parsing() -> None:
-    """The --dims argument."""
+    """This function checks that the --dims argument is parsed."""
     assert cli_module._dims(None) is None
     assert cli_module._dims("FREQ=D; currency = USD+JPY,;") == {
         "FREQ": "D",
@@ -125,7 +125,7 @@ def test_dims_parsing() -> None:
 def test_main_turns_errors_into_exit_code(
     cli: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An expected error prints one line and exits 1."""
+    """This function checks that an expected error prints one line and exits 1."""
     monkeypatch.setattr(
         sys, "argv", ["pyecb-client", "series", "EXR", "D.USD", "--start", "June"]
     )
@@ -155,7 +155,7 @@ def test_main_exits_cleanly_on_os_and_type_errors(
     args: list[str],
     message: str,
 ) -> None:
-    """A missing output folder or a mistyped argument exits 1 without a traceback."""
+    """This function checks that a missing output folder or a mistyped argument exits 1 without a traceback."""
     fire.Fire(cli, command=["update-csv", "x.csv", "EXR", "D.USD.EUR.SP00.A"])
     monkeypatch.setattr(sys, "argv", ["pyecb-client", *args])
     with pytest.raises(SystemExit) as excinfo:
@@ -167,7 +167,7 @@ def test_main_exits_cleanly_on_os_and_type_errors(
 def test_main_runs_and_logs_to_file(
     cli: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The log file collects the fetch summary."""
+    """This function checks that the log file collects the fetch summary."""
     monkeypatch.setattr(
         sys,
         "argv",
@@ -188,7 +188,7 @@ def test_main_runs_and_logs_to_file(
 
 
 def test_main_columns() -> None:
-    """The printed columns of the long shape."""
+    """This function checks that the long shape prints the expected columns."""
     frame = pd.DataFrame(
         columns=[
             "key",
@@ -209,7 +209,7 @@ def test_main_columns() -> None:
 
 
 def test_cli_entry_point_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``cli()`` sets UTF-8 pipes, runs ``main()`` and returns None (exit 0)."""
+    """This function checks that ``cli()`` sets UTF-8 pipes, runs ``main()`` and returns None (exit 0)."""
     calls: list[str] = []
     monkeypatch.setattr(cli_module, "_utf8_pipes", lambda: calls.append("pipes"))
     monkeypatch.setattr(cli_module, "main", lambda: calls.append("main"))
@@ -218,10 +218,10 @@ def test_cli_entry_point_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Redirected streams are switched to UTF-8; a console is left alone."""
+    """This function checks that redirected streams are switched to UTF-8; a console is left alone."""
 
     class Stream:
-        """A stand-in for a text stream."""
+        """This class is a stand-in for a text stream."""
 
         def __init__(self, *, tty: bool) -> None:
             self.tty = tty

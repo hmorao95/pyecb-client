@@ -1,44 +1,52 @@
 """
-Tests for :mod:`pyecb.client`, never on the network.
+This module tests :mod:`pyecb.client`, never on the network.
 
 The fake service is fed to the client by monkeypatching
 :meth:`EcbClient._request` (the single HTTP choke point), or a fake
 ``requests.Session`` is put underneath it.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import builtins
-import datetime as dt
-import json
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+import builtins  # For faking a missing polars import
+import datetime as dt  # For date arguments
+import json  # For reading JSON output and error bodies
+from pathlib import Path  # For output file paths
+from typing import (
+    TYPE_CHECKING,  # For type-only imports
+    Any,  # For untyped arguments
+    cast,  # For passing a numpy count through
+)
 
-import numpy as np
-import pandas as pd
-import polars as pl
-import pytest
-import requests
-from wrapkit.testing import FakeResponse as WrapkitResponse
-from wrapkit.testing import FakeSession as WrapkitSession
+import numpy as np  # For numpy integer counts
+import pandas as pd  # For timestamps and reading written files
+import polars as pl  # For the polars DataFrame check
+import pytest  # For parametrize, raises, approx and monkeypatch
+import requests  # For the connection error a dropped request raises
+from wrapkit.testing import (
+    FakeResponse as WrapkitResponse,  # For wrapkit's canned response
+)
+from wrapkit.testing import FakeSession as WrapkitSession  # For wrapkit's fake session
 
 from pyecb import (
-    BASE_URL,
-    RATE_LIMIT,
-    EcbClient,
-    RateLimitError,
-    frames,
-    incremental,
+    BASE_URL,  # For the base URL
+    RATE_LIMIT,  # For the request limit
+    EcbClient,  # For the client under test
+    RateLimitError,  # For the rate-limit error
+    frames,  # For the frame helpers
+    incremental,  # For the incremental module
 )
-from pyecb import client as client_module
+from pyecb import (
+    client as client_module,  # For the client module whose writer is patched
+)
 from tests.fakes import (
-    _EXR_DIMS,
-    _EXR_DIMS_LOWER,
-    FakeEcb,
-    FakeResponse,
-    FakeSession,
-    _load,
-    _session_client,
+    _EXR_DIMS,  # For the EXR dimension ids
+    _EXR_DIMS_LOWER,  # For the lower-case EXR dimension columns
+    FakeEcb,  # For the fake service
+    FakeResponse,  # For canned responses
+    FakeSession,  # For a session answering from a queue
+    _load,  # For loading fixtures as text
+    _session_client,  # For a client on a fake session
 )
 
 if TYPE_CHECKING:
@@ -46,7 +54,7 @@ if TYPE_CHECKING:
 
 
 def test_client_build_key(client: EcbClient, fake: FakeEcb) -> None:
-    """The client reads the dimension order from the small structure message."""
+    """This function checks that the client reads the dimension order from the small structure message."""
     assert client.build_key("exr", {"freq": "M", "currency_denom": "EUR"}) == (
         "M..EUR.."
     )
@@ -59,7 +67,7 @@ def test_client_build_key(client: EcbClient, fake: FakeEcb) -> None:
 # Structure
 # --------------------------------------------------------------------------- #
 def test_dataflows(client: EcbClient, fake: FakeEcb) -> None:
-    """The dataflow list, with search."""
+    """This function checks that the dataflow list comes back, with search."""
     flows = client.dataflows()
     assert list(flows.columns) == ["flow", "name", "structure", "version"]
     assert flows["flow"].tolist() == ["EXR", "FM", "HICP", "ICP", "ILM", "MIR", "SAFE"]
@@ -70,7 +78,7 @@ def test_dataflows(client: EcbClient, fake: FakeEcb) -> None:
 
 
 def test_dimensions(client: EcbClient) -> None:
-    """Dimensions in key order, with concept names and code counts."""
+    """This function checks that dimensions come in key order, with concept names and code counts."""
     dims = client.dimensions("EXR")
     assert dims["dimension"].tolist() == _EXR_DIMS
     assert dims["position"].tolist() == [1, 2, 3, 4, 5]
@@ -85,7 +93,7 @@ def test_dimensions(client: EcbClient) -> None:
 
 
 def test_codes(client: EcbClient) -> None:
-    """Codes of a dimension or coded attribute, with search."""
+    """This function checks that codes of a dimension or coded attribute are listed, with search."""
     currencies = client.codes("EXR", "currency")
     assert list(currencies.columns) == ["code", "name"]
     assert "USD" in currencies["code"].tolist()
@@ -100,14 +108,14 @@ def test_codes(client: EcbClient) -> None:
 
 
 def test_structure_memo(client: EcbClient, fake: FakeEcb) -> None:
-    """The full structure also serves later key building."""
+    """This function checks that the full structure also serves later key building."""
     client.dimensions("EXR")
     client.build_key("EXR", {"freq": "D"})
     assert fake.calls == [("dataflow/ECB/EXR/latest", {"references": "descendants"})]
 
 
 def test_series_long_frame(client: EcbClient, fake: FakeEcb) -> None:
-    """The long frame: key, dimensions, period, date, value, attributes."""
+    """This function checks that the long frame has key, dimensions, period, date, value and attributes."""
     frame = client.series("exr", "d.usd.eur.sp00.a", start="2026-10", last_n=3)
     assert list(frame.columns[:10]) == [
         "key", "freq", "currency", "currency_denom", "exr_type", "exr_suffix",
@@ -133,7 +141,7 @@ def test_series_long_frame(client: EcbClient, fake: FakeEcb) -> None:
 
 
 def test_series_quoted_comment_and_codes(client: EcbClient) -> None:
-    """Quoted comments with commas survive; codes keep leading zeros."""
+    """This function checks that quoted comments with commas survive; codes keep leading zeros."""
     frame = client.series("ICP", "M.U2.N.000000.4.ANR")
     assert frame["icp_item"].tolist() == ["000000"] * 3
     assert frame["obs_com"].iloc[1].startswith("Made-up comment for the tests,")
@@ -141,7 +149,7 @@ def test_series_quoted_comment_and_codes(client: EcbClient) -> None:
 
 
 def test_series_parameters(client: EcbClient, fake: FakeEcb) -> None:
-    """Every query option reaches the request."""
+    """This function checks that every query option reaches the request."""
     client.series(
         "EXR", "D.USD.EUR.SP00.A", start=dt.date(2026, 1, 1), end="2026-12",
         first_n=5, attributes=False, updated_after="2026-11-01T12:00",
@@ -157,14 +165,14 @@ def test_series_parameters(client: EcbClient, fake: FakeEcb) -> None:
 
 
 def test_series_numpy_counts(client: EcbClient, fake: FakeEcb) -> None:
-    """A numpy integer is a whole number like an int."""
+    """This function checks that a numpy integer is a whole number like an int."""
     # Typed as int; at run time any integral number (a numpy count) works.
     client.series("EXR", "D.USD.EUR.SP00.A", last_n=cast("int", np.int64(2)))
     assert fake.data_calls()[-1][1]["lastNObservations"] == "2"
 
 
 def test_series_dict_and_missing_key(client: EcbClient, fake: FakeEcb) -> None:
-    """A mapping is built into a key; no key means every series."""
+    """This function checks that a mapping is built into a key; no key means every series."""
     frame = client.series(
         "EXR",
         {"freq": "M", "currency_denom": "EUR", "exr_type": "SP00", "exr_suffix": "A"},
@@ -188,7 +196,7 @@ def test_series_dict_and_missing_key(client: EcbClient, fake: FakeEcb) -> None:
 def test_series_frequencies(
     client: EcbClient, path: str, labels: list[str], dates: list[str]
 ) -> None:
-    """Business-daily, weekly and half-yearly labels map to period starts."""
+    """This function checks that business-daily, weekly and half-yearly labels map to period starts."""
     flow, key = path.removeprefix("data/").split("/", 1)
     frame = client.series(flow, key)
     assert frame["time_period"].tolist() == labels
@@ -196,7 +204,7 @@ def test_series_frequencies(
 
 
 def test_series_sorted_by_key_then_date(client: EcbClient) -> None:
-    """Annual and quarterly rows of two currencies sort by key, then date."""
+    """This function checks that annual and quarterly rows of two currencies sort by key, then date."""
     frame = client.series("EXR", "Q+A.USD+JPY.EUR.SP00.A")
     assert frame["key"].drop_duplicates().tolist() == [
         "EXR.A.JPY.EUR.SP00.A",
@@ -209,7 +217,7 @@ def test_series_sorted_by_key_then_date(client: EcbClient) -> None:
 
 
 def test_series_no_match_is_empty(client: EcbClient) -> None:
-    """A query that matches nothing gives empty frames in every shape."""
+    """This function checks that a query that matches nothing gives empty frames in every shape."""
     assert client.series("EXR", "D.XXX.EUR.SP00.A").empty
     tidy = client.series("EXR", "D.XXX.EUR.SP00.A", tidy=True)
     assert list(tidy.columns) == ["date", "value", "unit"]
@@ -218,13 +226,13 @@ def test_series_no_match_is_empty(client: EcbClient) -> None:
 
 
 def test_future_start_skips_the_request(client: EcbClient, fake: FakeEcb) -> None:
-    """The service rejects a start in the future; nothing is asked."""
+    """This function checks that the service rejects a start in the future; nothing is asked."""
     assert client.series("EXR", "D.USD.EUR.SP00.A", start="2999").empty
     assert fake.data_calls() == []
 
 
 def test_series_argument_errors(client: EcbClient) -> None:
-    """Bad combinations and counts are rejected before any request."""
+    """This function checks that bad combinations and counts are rejected before any request."""
     with pytest.raises(ValueError, match="Pick one of wide=True and tidy=True"):
         client.series("EXR", "D.USD.EUR.SP00.A", wide=True, tidy=True)
     with pytest.raises(ValueError, match="is after end"):
@@ -249,7 +257,7 @@ def test_series_argument_errors(client: EcbClient) -> None:
 def test_end_covers_its_period(
     client: EcbClient, fake: FakeEcb, start: str, end: str
 ) -> None:
-    """A start inside the end's period is a valid range and is sent as given."""
+    """This function checks that a start inside the end's period is a valid range and is sent as given."""
     client.series("EXR", "D.USD.EUR.SP00.A", start=start, end=end)
     asked = fake.data_calls()[-1][1]
     assert (asked["startPeriod"], asked["endPeriod"]) == (start, end)
@@ -269,7 +277,7 @@ def test_end_covers_its_period(
 def test_start_after_end_period_is_rejected(
     client: EcbClient, fake: FakeEcb, start: str, end: str
 ) -> None:
-    """A start after the last day of the end's period is rejected unasked."""
+    """This function checks that a start after the last day of the end's period is rejected unasked."""
     with pytest.raises(ValueError, match="is after end"):
         client.series("EXR", "D.USD.EUR.SP00.A", start=start, end=end)
     assert fake.data_calls() == []
@@ -279,7 +287,7 @@ def test_start_after_end_period_is_rejected(
 # Wide and tidy shapes
 # --------------------------------------------------------------------------- #
 def test_wide_shape(client: EcbClient) -> None:
-    """One column per series key, by date."""
+    """This function checks that the wide shape has one column per series key, by date."""
     wide = client.series("EXR", "Q+A.USD+JPY.EUR.SP00.A", wide=True)
     assert list(wide.columns) == [
         "date",
@@ -295,7 +303,7 @@ def test_wide_shape(client: EcbClient) -> None:
 
 
 def test_tidy_shape(client: EcbClient) -> None:
-    """Date, the key's dimensions, value and unit."""
+    """This function checks that the tidy shape has date, the key's dimensions, value and unit."""
     tidy = client.series("ILM", "W.U2.C.T000000.Z5.Z01", tidy=True)
     assert list(tidy.columns) == [
         "date", "freq", "ref_area", "bs_rep_sector", "bs_item", "count_area",
@@ -313,7 +321,7 @@ def test_tidy_shape(client: EcbClient) -> None:
 
 
 def test_tidy_without_attributes(client: EcbClient, fake: FakeEcb) -> None:
-    """Without attributes there is no unit."""
+    """This function checks that without attributes there is no unit."""
     fake.answers["data/EXR/D.USD.EUR.SP00.A"] = (
         "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE\n"
         "EXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,2020-01-02,1.1193\n"
@@ -324,14 +332,14 @@ def test_tidy_without_attributes(client: EcbClient, fake: FakeEcb) -> None:
 
 
 def _with_delete(text: str) -> str:
-    """Mark the first observation of an updatedAfter answer as deleted."""
+    """This function marks the first observation of an updatedAfter answer as deleted."""
     lines = text.splitlines()
     first = lines[1].rsplit(",", 1)[0] + ",Delete"
     return "\n".join([lines[0], first, *lines[2:]]) + "\n"
 
 
 def test_updated_after_actions(client: EcbClient, fake: FakeEcb) -> None:
-    """The long frame keeps ``action``; tidy and wide leave deletions out."""
+    """This function checks that the long frame keeps ``action``; tidy and wide leave deletions out."""
     fake.updated = _with_delete(fake.updated)
     long = client.series("EXR", "D.USD.EUR.SP00.A", updated_after="2026-11-01")
     assert long["action"].tolist() == ["Delete", "Replace"]
@@ -346,7 +354,7 @@ def test_updated_after_actions(client: EcbClient, fake: FakeEcb) -> None:
 
 
 def test_series_info(client: EcbClient, fake: FakeEcb) -> None:
-    """Series descriptions without observations."""
+    """This function checks that series descriptions come back without observations."""
     info = client.series_info("EXR", "M.USD+JPY.EUR.SP00.A")
     assert info["key"].tolist() == ["EXR.M.USD.EUR.SP00.A", "EXR.M.JPY.EUR.SP00.A"]
     assert info["title"].iloc[1] == "Test rate JPY/EUR"
@@ -356,7 +364,7 @@ def test_series_info(client: EcbClient, fake: FakeEcb) -> None:
 
 
 def test_polars_output(client: EcbClient) -> None:
-    """Polars output, long or tidy."""
+    """This function checks that polars output works, long or tidy."""
     out = client.series("EXR", "D.USD.EUR.SP00.A", as_polars=True)
     assert isinstance(out, pl.DataFrame)
     assert out.height == 3
@@ -367,7 +375,7 @@ def test_polars_output(client: EcbClient) -> None:
 def test_polars_missing_gives_hint(
     client: EcbClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without polars the error names the extra."""
+    """This function checks that without polars the error names the extra."""
     real_import = builtins.__import__
 
     def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
@@ -381,7 +389,7 @@ def test_polars_missing_gives_hint(
 
 
 def test_request_decodes_utf8_and_never_caches() -> None:
-    """Answers are decoded as UTF-8; a repeat request goes to the service again."""
+    """This function checks that answers are decoded as UTF-8; a repeat request goes to the service again."""
     body = "KEY,TITLE\nX.A,Złoty/Euro\n"
     session = FakeSession(FakeResponse(200, text=body), FakeResponse(200, text=body))
     ecb = _session_client(session)
@@ -396,7 +404,7 @@ def test_request_decodes_utf8_and_never_caches() -> None:
 
 
 def test_no_series_is_empty() -> None:
-    """A 404 "No Series" answer is empty with missing_ok, an error without."""
+    """This function checks that a 404 "No Series" answer is empty with missing_ok, an error without."""
     not_found = json.loads(_load("error_404.json"))
     session = FakeSession(FakeResponse(404, not_found), FakeResponse(404, not_found))
     ecb = _session_client(session)
@@ -409,7 +417,7 @@ def test_no_series_is_empty() -> None:
 
 
 def test_http_errors_are_short() -> None:
-    """Error answers become one short line."""
+    """This function checks that error answers become one short line."""
     session = FakeSession(
         FakeResponse(404, json.loads(_load("error_404_flow.json"))),
         FakeResponse(
@@ -438,7 +446,7 @@ def test_http_errors_are_short() -> None:
 
 
 def test_retries_on_server_errors(sleeps: list[float]) -> None:
-    """A 503 is retried, after a back-off."""
+    """This function checks that a 503 is retried, after a back-off."""
     session = FakeSession(FakeResponse(503, None, "busy"), FakeResponse(200, text="ok"))
     ecb = _session_client(session, max_retries=2)
     assert ecb._request("data/X/Y") == "ok"
@@ -447,7 +455,7 @@ def test_retries_on_server_errors(sleeps: list[float]) -> None:
 
 
 def test_rate_limit_default_and_ceiling() -> None:
-    """The default rate is the limit; slower is kept, faster raises."""
+    """This function checks that the default rate is the limit; slower is kept, faster raises."""
     assert RATE_LIMIT.interval == pytest.approx(1.0)
     assert "no published limit" in RATE_LIMIT.source
     assert EcbClient()._throttle.interval == pytest.approx(1.0)
@@ -459,13 +467,13 @@ def test_rate_limit_default_and_ceiling() -> None:
 
 @pytest.mark.parametrize("rate", [None, 0])
 def test_rate_limit_cannot_be_disabled(rate: float | None) -> None:
-    """``None`` and ``0`` mean the limit's rate, not "no throttle"."""
+    """This function checks that ``None`` and ``0`` mean the limit's rate, not "no throttle"."""
     ecb = EcbClient(requests_per_second=rate)
     assert ecb._throttle.interval == pytest.approx(RATE_LIMIT.interval)
 
 
 def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
-    """Requests, retries included, are spaced; clients share one budget."""
+    """This function checks that requests, retries included, are spaced; clients share one budget."""
     first = FakeSession(FakeResponse(200, text="a"))
     second = FakeSession(FakeResponse(503, None, "busy"), FakeResponse(200, text="b"))
     assert _session_client(first)._request("data/X/A") == "a"
@@ -480,7 +488,7 @@ def test_every_request_waits_on_shared_throttle(sleeps: list[float]) -> None:
 
 
 def test_retry_after_is_honoured(sleeps: list[float]) -> None:
-    """A 429's Retry-After is waited out in full, and the retry is throttled."""
+    """This function checks that a 429's Retry-After is waited out in full, and the retry is throttled."""
     busy = FakeResponse(429, None, "slow down")
     busy.headers["Retry-After"] = "90"
     session = FakeSession(busy, FakeResponse(200, text="ok"))
@@ -490,7 +498,7 @@ def test_retry_after_is_honoured(sleeps: list[float]) -> None:
 
 
 def test_repeat_requests_are_all_throttled(sleeps: list[float]) -> None:
-    """With no cache, every repeat of a request is sent and waits its turn."""
+    """This function checks that with no cache, every repeat of a request is sent and waits its turn."""
     session = FakeSession(*(FakeResponse(200, text="x") for _ in range(3)))
     ecb = _session_client(session)
     for _ in range(3):
@@ -500,7 +508,7 @@ def test_repeat_requests_are_all_throttled(sleeps: list[float]) -> None:
 
 
 def test_default_session() -> None:
-    """The default client sends the package User-Agent and names itself."""
+    """This function checks that the default client sends the package User-Agent and names itself."""
     ecb = EcbClient()
     assert "pyecb-client" in str(ecb.session.headers["User-Agent"])
     assert repr(ecb) == "EcbClient(timeout=60.0)"
@@ -508,7 +516,7 @@ def test_default_session() -> None:
 
 
 def test_callers_session_keeps_its_user_agent() -> None:
-    """A caller's own User-Agent is kept; requests' stock one is replaced."""
+    """This function checks that a caller's own User-Agent is kept; requests' stock one is replaced."""
     custom = WrapkitSession(WrapkitResponse(text="a"))
     custom.headers["User-Agent"] = "custom/1.0"
     EcbClient(session=custom)._request("dataflow/ECB")
@@ -519,7 +527,7 @@ def test_callers_session_keeps_its_user_agent() -> None:
 
 
 def test_close_and_context_manager(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The client closes a session it made, never a caller's."""
+    """This function checks that the client closes a session it made, never a caller's."""
     closed: list[bool] = []
     with EcbClient() as ecb:
         monkeypatch.setattr(ecb.session, "close", lambda: closed.append(True))
@@ -531,14 +539,14 @@ def test_close_and_context_manager(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_transport_error_is_raised_as_its_type() -> None:
-    """A dropped connection, once retries are spent, keeps its requests type."""
+    """This function checks that a dropped connection, once retries are spent, keeps its requests type."""
     session = WrapkitSession(requests.ConnectionError("down"))
     with pytest.raises(requests.ConnectionError, match="down"):
         EcbClient(session=session, max_retries=0)._request("data/X/Y")
 
 
 def test_writers(client: EcbClient, tmp_path: Path) -> None:
-    """CSV, Excel, Parquet and JSON."""
+    """This function checks that the CSV, Excel, Parquet and JSON writers work."""
     key = "D.USD.EUR.SP00.A"
     assert client.to_csv(tmp_path / "a.csv", "EXR", key).exists()
     assert client.to_excel(tmp_path / "a.xlsx", "EXR", key, tidy=True).exists()
@@ -556,7 +564,7 @@ def test_writers(client: EcbClient, tmp_path: Path) -> None:
 
 
 def test_new_observations(client: EcbClient, fake: FakeEcb, tmp_path: Path) -> None:
-    """Only rows missing from (or changed in) the existing extract."""
+    """This function checks that only rows missing from (or changed in) the existing extract come back."""
     key = "D.USD.EUR.SP00.A"
     stored = client.series("EXR", key).iloc[:2]
     stored.to_csv(tmp_path / "old.csv", index=False)
@@ -577,7 +585,7 @@ def test_new_observations(client: EcbClient, fake: FakeEcb, tmp_path: Path) -> N
 
 
 def test_new_observations_shape_mismatch(client: EcbClient, tmp_path: Path) -> None:
-    """An existing extract in the other shape is refused, as in update_csv."""
+    """This function checks that an existing extract in the other shape is refused, as in update_csv."""
     key = "D.USD.EUR.SP00.A"
     client.update_csv(tmp_path / "tidy.csv", "EXR", key, tidy=True)
     with pytest.raises(ValueError, match="no 'obs_value' column; is it a long"):
@@ -588,7 +596,7 @@ def test_new_observations_shape_mismatch(client: EcbClient, tmp_path: Path) -> N
 
 
 def _no_writes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make any write of an extract fail, to prove a file is left alone."""
+    """This function makes any write of an extract fail, to prove a file is left alone."""
 
     def refuse(*_args: Any, **_kwargs: Any) -> Path:
         msg = "the file should not be rewritten"
@@ -608,7 +616,7 @@ def test_update_csv_lookback(
     *,
     tidy: bool,
 ) -> None:
-    """Create, then re-fetch a look-back window: no-op, then an old revision."""
+    """This function checks that update_csv creates, then re-fetches a look-back window: no-op, then an old revision."""
     path = tmp_path / "usd.csv"
     key = "D.USD.EUR.SP00.A"
     first = client.update_csv(path, "EXR", key, start="2026-10", tidy=tidy)
@@ -644,7 +652,7 @@ def test_update_csv_lookback(
 def test_update_csv_lookback_options(
     client: EcbClient, fake: FakeEcb, tmp_path: Path
 ) -> None:
-    """An explicit start wins; lookback_days sets the margin."""
+    """This function checks that an explicit start wins; lookback_days sets the margin."""
     path = tmp_path / "usd.csv"
     key = "D.USD.EUR.SP00.A"
     client.update_csv(path, "EXR", key)
@@ -660,7 +668,7 @@ def test_update_csv_lookback_options(
 def test_update_csv_lookback_from_earliest_series(
     client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
 ) -> None:
-    """The window starts before the series whose data end first."""
+    """This function checks that the window starts before the series whose data end first."""
     path = tmp_path / "fx.csv"
     key = "Q+A.USD+JPY.EUR.SP00.A"
     client.update_csv(path, "EXR", key, tidy=tidy)
@@ -673,7 +681,7 @@ def test_update_csv_lookback_from_earliest_series(
 def test_update_csv_updated_after_revises_and_deletes(
     client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
 ) -> None:
-    """An explicit updated_after fetches the delta and applies deletions."""
+    """This function checks that an explicit updated_after fetches the delta and applies deletions."""
     path = tmp_path / "usd.csv"
     key = "D.USD.EUR.SP00.A"
     client.update_csv(path, "EXR", key, tidy=tidy)
@@ -694,7 +702,7 @@ def test_update_csv_updated_after_revises_and_deletes(
 def test_update_csv_only_deletions(
     client: EcbClient, fake: FakeEcb, tmp_path: Path
 ) -> None:
-    """A delta with nothing but deletions removes rows."""
+    """This function checks that a delta with nothing but deletions removes rows."""
     path = tmp_path / "usd.csv"
     client.update_csv(path, "EXR", "D.USD.EUR.SP00.A")
     lines = _with_delete(fake.updated).splitlines()
@@ -711,7 +719,7 @@ def test_update_csv_nothing_changed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An empty delta leaves the file alone; nothing at all writes nothing."""
+    """This function checks that an empty delta leaves the file alone; nothing at all writes nothing."""
     path = tmp_path / "usd.csv"
     client.update_csv(path, "EXR", "D.USD.EUR.SP00.A")
     fake.updated = ""
@@ -725,7 +733,7 @@ def test_update_csv_nothing_changed(
 
 
 def test_update_csv_shape_mismatch(client: EcbClient, tmp_path: Path) -> None:
-    """A tidy file is not updated as a long one, nor the other way round."""
+    """This function checks that a tidy file is not updated as a long one, nor the other way round."""
     path = tmp_path / "usd.csv"
     client.update_csv(path, "EXR", "D.USD.EUR.SP00.A", tidy=True)
     for since in (None, "2026-11-01"):

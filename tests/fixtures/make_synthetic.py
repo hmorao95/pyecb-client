@@ -1,5 +1,5 @@
 """
-Write the synthetic ECB fixtures (run from anywhere: ``python make_synthetic.py``).
+This module writes the synthetic ECB fixtures (run from anywhere: ``python make_synthetic.py``).
 
 Every observation, title, comment and name in these files is made up; no
 ECB answer is read. The files copy only the layout of the ECB Data Portal's
@@ -16,12 +16,12 @@ Written here: ``dataflows.xml``, ``structure_exr.xml``,
 error answers, kept whole.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import csv
-import io
-import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - builds XML, parses none
-from pathlib import Path
+import csv  # For writing csvdata answers
+import io  # For building CSV text in memory
+import xml.etree.ElementTree as ET  # For building structure messages  # ruff: ignore[suspicious-xml-etree-import] - builds XML, parses none
+from pathlib import Path  # For the fixture folder path
 
 HERE = Path(__file__).parent
 
@@ -156,7 +156,7 @@ _CONCEPTS = [
 
 def _el(parent: ET.Element, tag: str, **attrib: str) -> ET.Element:
     """
-    Add a child element.
+    This function adds a child element.
 
     Args:
         parent (ET.Element): The parent.
@@ -172,7 +172,7 @@ def _el(parent: ET.Element, tag: str, **attrib: str) -> ET.Element:
 
 def _named(parent: ET.Element, tag: str, name: str, **attrib: str) -> ET.Element:
     """
-    Add a child with an English ``com:Name``.
+    This function adds a child with an English ``com:Name``.
 
     Args:
         parent (ET.Element): The parent.
@@ -190,7 +190,7 @@ def _named(parent: ET.Element, tag: str, name: str, **attrib: str) -> ET.Element
 
 def _message(header_id: str) -> tuple[ET.Element, ET.Element]:
     """
-    Start a structure message.
+    This function starts a structure message.
 
     Args:
         header_id (str): The made-up message id.
@@ -210,7 +210,7 @@ def _message(header_id: str) -> tuple[ET.Element, ET.Element]:
 
 def _maintainable(kind: str, ident: str) -> dict[str, str]:
     """
-    Attributes of an ECB-maintained artefact.
+    This function returns the attributes of an ECB-maintained artefact.
 
     Args:
         kind (str): The URN class, such as ``datastructure.Dataflow``.
@@ -231,7 +231,7 @@ def _maintainable(kind: str, ident: str) -> dict[str, str]:
 
 def _dataflow(parent: ET.Element, flow: str, name: str, dsd: str) -> None:
     """
-    Add one dataflow.
+    This function adds one dataflow.
 
     Args:
         parent (ET.Element): ``str:Dataflows``.
@@ -256,7 +256,7 @@ def _dataflow(parent: ET.Element, flow: str, name: str, dsd: str) -> None:
 
 def _concept_ref(parent: ET.Element, ident: str) -> None:
     """
-    Add a ``str:ConceptIdentity`` pointing at an ECB concept.
+    This function adds a ``str:ConceptIdentity`` pointing at an ECB concept.
 
     Args:
         parent (ET.Element): The component.
@@ -273,7 +273,7 @@ def _representation(
     parent: ET.Element, codelist: str | None, text_type: str = "String"
 ) -> None:
     """
-    Add a ``str:LocalRepresentation``: a code list or a text format.
+    This function adds a ``str:LocalRepresentation``: a code list or a text format.
 
     Args:
         parent (ET.Element): The component.
@@ -299,7 +299,7 @@ def _representation(
 
 def _data_structure(parent: ET.Element) -> None:
     """
-    Add the EXR data structure.
+    This function adds the EXR data structure.
 
     Args:
         parent (ET.Element): ``str:DataStructures``.
@@ -347,7 +347,7 @@ def _data_structure(parent: ET.Element) -> None:
 
 def _xml_text(root: ET.Element) -> bytes:
     """
-    Serialise a message on one line, with an XML declaration.
+    This function serialises a message on one line, with an XML declaration.
 
     Args:
         root (ET.Element): The message.
@@ -361,7 +361,7 @@ def _xml_text(root: ET.Element) -> bytes:
 
 def dataflows() -> bytes:
     """
-    Build the ``dataflow/ECB`` answer.
+    This function builds the ``dataflow/ECB`` answer.
 
     Returns:
         bytes: The structure message.
@@ -375,7 +375,7 @@ def dataflows() -> bytes:
 
 def structure_exr(*, descendants: bool) -> bytes:
     """
-    Build the ``dataflow/ECB/EXR/latest`` answer.
+    This function builds the ``dataflow/ECB/EXR/latest`` answer.
 
     Args:
         descendants (bool): With code lists and concepts (``descendants``)
@@ -453,7 +453,7 @@ _TIME_FORMAT = {"A": "P1Y", "Q": "P3M", "M": "P1M", "D": "P1D"}
 
 def _csv(columns: list[str], rows: list[dict[str, str]]) -> bytes:
     """
-    Write a ``csvdata`` answer: LF line ends, quotes only where needed.
+    This function writes a ``csvdata`` answer: LF line ends, quotes only where needed.
 
     Args:
         columns (list[str]): The header.
@@ -478,7 +478,7 @@ def _exr(
     freq: str, currency: str, period: str | None, value: str | None, **extra: str
 ) -> dict[str, str]:
     """
-    One EXR row with made-up attributes.
+    This function returns one EXR row with made-up attributes.
 
     Args:
         freq (str): The frequency code.
@@ -519,7 +519,7 @@ def _exr(
 
 def _exr_files() -> dict[str, bytes]:
     """
-    Build the EXR answers.
+    This function builds the EXR answers.
 
     Returns:
         dict[str, bytes]: File name and contents.
@@ -597,7 +597,7 @@ def _exr_files() -> dict[str, bytes]:
 
 def _other_files() -> dict[str, bytes]:
     """
-    Build the ICP, FM, ILM and SAFE answers.
+    This function builds the ICP, FM, ILM and SAFE answers.
 
     Returns:
         dict[str, bytes]: File name and contents.
@@ -799,7 +799,7 @@ def _other_files() -> dict[str, bytes]:
 
 def build() -> dict[str, bytes]:
     """
-    Build every synthetic fixture.
+    This function builds every synthetic fixture.
 
     Returns:
         dict[str, bytes]: File name and contents.
@@ -814,7 +814,7 @@ def build() -> dict[str, bytes]:
 
 
 def main() -> None:
-    """Write the synthetic fixtures next to this script."""
+    """This function writes the synthetic fixtures next to this script."""
     for name, data in build().items():
         (HERE / name).write_bytes(data)
 

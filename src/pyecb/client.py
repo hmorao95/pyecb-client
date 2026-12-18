@@ -1,5 +1,5 @@
 """
-Client for the ECB Data Portal (SDMX 2.1 REST API).
+This module provides the client for the ECB Data Portal (SDMX 2.1 REST API).
 
 The European Central Bank (ECB) publishes its statistics, from euro reference
 exchange rates and key interest rates to HICP inflation, money, banking,
@@ -43,50 +43,81 @@ Example:
     >>> ecb.series("HICP", "M.U2.N.000000.4D0.ANR", last_n=12, tidy=True)
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import numbers  # Accepts numpy integers where ints are.
+import numbers  # For accepting numpy integers where ints are
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-from collections.abc import Mapping  # Keys and code lists.
-from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload, override
+from collections.abc import Mapping  # For keys given as dimension mappings
+from pathlib import Path  # For the output file paths
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For untyped arguments passed through
+    Literal,  # For the frame shape options
+    overload,  # For the typed series overloads
+    override,  # For marking BaseClient hook overrides
+)
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For building and typing DataFrames
 
 # Shared plumbing of the wrappers (client base, retries, frames, CLI).
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.incremental import read_existing, select_new
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
-
-from pyecb.frames import _ACTION, _deleted, _live, _read_csv, _to_tidy, _to_wide, _typed
-from pyecb.incremental import (
-    _LOOKBACK_DAYS,
-    _apply_update,
-    _checked,
-    _key_value,
-    _lookback_start,
-    _numeric,
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For converting results to polars
+from wrapkit.http import RateLimit, RetryPolicy  # For the request limit and retry rules
+from wrapkit.incremental import (
+    read_existing,  # For reading a prior extract
+    select_new,  # For picking new rows
 )
-from pyecb.keys import _AGENCY, _flow_id, _flow_ref, _key_text, build_key
-from pyecb.periods import _bound, _period_after, _timestamp, parse_period
-from pyecb.structure import _parse_dataflows, _parse_structure
+from wrapkit.io import write_frame  # For writing frames to files
+from wrapkit.log import package_logger  # For the package logger
+
+from pyecb.frames import (
+    _ACTION,  # For the action column
+    _deleted,  # For deletions
+    _live,  # For live rows
+    _read_csv,  # For reading answers
+    _to_tidy,  # For the tidy shape
+    _to_wide,  # For the wide shape
+    _typed,  # For the typed long frame
+)
+from pyecb.incremental import (
+    _LOOKBACK_DAYS,  # For the default look-back window
+    _apply_update,  # For merging an update into a CSV
+    _checked,  # For checking a stored extract's shape
+    _key_value,  # For an extract's key and compared columns
+    _lookback_start,  # For where a look-back re-fetch starts
+    _numeric,  # For the value columns read as numbers
+)
+from pyecb.keys import (
+    _AGENCY,  # For the ECB agency id
+    _flow_id,  # For bare flow ids
+    _flow_ref,  # For flow references
+    _key_text,  # For key strings
+    build_key,  # For building series keys
+)
+from pyecb.periods import (
+    _bound,  # For start and end bounds
+    _period_after,  # For the day after a period
+    _timestamp,  # For updatedAfter stamps
+    parse_period,  # For parsing period labels
+)
+from pyecb.structure import (
+    _parse_dataflows,  # For reading the dataflow list
+    _parse_structure,  # For reading a structure message
+)
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
 
-    import datetime as dt
-    from collections.abc import Sequence
+    import datetime as dt  # For the date type hints
+    from collections.abc import Sequence  # For the sequence type hint
 
-    import polars as pl
-    import requests  # HTTP client for the ECB web service.
-    from wrapkit.io import FrameFormat
+    import polars as pl  # For the polars DataFrame type hint
+    import requests  # For the session and response type hints
+    from wrapkit.io import FrameFormat  # For the output format type hint
 
-    from pyecb.keys import KeySpec
-    from pyecb.structure import _Structure
+    from pyecb.keys import KeySpec  # For the key argument type hint
+    from pyecb.structure import _Structure  # For the structure type hint
 
 
 # Package name, also the logger name.
@@ -127,7 +158,7 @@ _log = package_logger(_PACKAGE)
 # --------------------------------------------------------------------------- #
 class EcbClient(BaseClient):
     """
-    Client for the ECB Data Portal.
+    This class is the client for the ECB Data Portal.
 
     One instance lists dataflows, describes their dimensions and codes, builds
     series keys and pulls series into typed DataFrames. Network access and
@@ -170,7 +201,7 @@ class EcbClient(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Initialise the client; performs no network access.
+        This method initialises the client; performs no network access.
 
         Args:
             timeout (float): Per-request timeout in seconds.
@@ -204,7 +235,7 @@ class EcbClient(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Turn an HTTP error into a short message, except a "no series" 404.
+        This method turns an HTTP error into a short message, except a "no series" 404.
 
         A 404 "No Series was returned" means the query matched nothing; it is
         left to :meth:`_request`, which answers ``""`` for it when asked to.
@@ -232,7 +263,7 @@ class EcbClient(BaseClient):
         missing_ok: bool = False,
     ) -> str:
         """
-        Perform one GET below :data:`BASE_URL` and return the body as text.
+        This method performs one GET below :data:`BASE_URL` and returns the body as text.
 
         Calls the service (retrying 429/5xx answers and dropped connections)
         and turns an HTTP error into a short message. Nothing is stored on
@@ -267,7 +298,7 @@ class EcbClient(BaseClient):
     # ------------------------------------------------------------------ #
     def dataflows(self, search: str | None = None) -> pd.DataFrame:
         """
-        List the ECB's dataflows.
+        This method lists the ECB's dataflows.
 
         Args:
             search (str | None): Keep the dataflows whose id or name contains
@@ -289,7 +320,7 @@ class EcbClient(BaseClient):
 
     def _structure(self, flow: str, *, codes: bool = False) -> _Structure:
         """
-        Fetch (once per process) a dataflow's structure.
+        This method fetches (once per process) a dataflow's structure.
 
         Args:
             flow (str): The dataflow id.
@@ -313,7 +344,7 @@ class EcbClient(BaseClient):
 
     def dimensions(self, flow: str) -> pd.DataFrame:
         """
-        Describe a dataflow's key: its dimensions in order.
+        This method describes a dataflow's key: its dimensions in order.
 
         Args:
             flow (str): The dataflow id, such as ``EXR``.
@@ -344,7 +375,7 @@ class EcbClient(BaseClient):
         self, flow: str, dimension: str, search: str | None = None
     ) -> pd.DataFrame:
         """
-        List the codes of a dimension (or a coded attribute such as ``UNIT``).
+        This method lists the codes of a dimension (or a coded attribute such as ``UNIT``).
 
         Args:
             flow (str): The dataflow id.
@@ -379,7 +410,7 @@ class EcbClient(BaseClient):
 
     def build_key(self, flow: str, values: Mapping[str, Any] | None = None) -> str:
         """
-        Build a series key for a dataflow from dimension values.
+        This method builds a series key for a dataflow from dimension values.
 
         Reads the dimension order from the dataflow's data structure (one
         small request, then remembered); see :func:`build_key`.
@@ -398,7 +429,7 @@ class EcbClient(BaseClient):
 
     def _key(self, flow: str, key: KeySpec) -> str:
         """
-        Turn a key argument into a key string.
+        This method turns a key argument into a key string.
 
         Args:
             flow (str): The dataflow id.
@@ -431,7 +462,7 @@ class EcbClient(BaseClient):
         detail: str | None = None,
     ) -> pd.DataFrame:
         """
-        Run one data query and return the typed long frame.
+        This method runs one data query and returns the typed long frame.
 
         Args:
             flow (str): The dataflow.
@@ -538,7 +569,7 @@ class EcbClient(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Fetch series of a dataflow into a DataFrame.
+        This method fetches series of a dataflow into a DataFrame.
 
         The default (long) frame has one row per series and observation, as
         the ECB publishes it: ``key`` (``EXR.D.USD.EUR.SP00.A``), one column
@@ -606,7 +637,7 @@ class EcbClient(BaseClient):
 
     def series_info(self, flow: str, key: KeySpec = None) -> pd.DataFrame:
         """
-        Describe the series a key matches, without their observations.
+        This method describes the series a key matches, without their observations.
 
         Args:
             flow (str): The dataflow id.
@@ -624,7 +655,7 @@ class EcbClient(BaseClient):
         self, flow: str, key: KeySpec, kwargs: Mapping[str, Any]
     ) -> pd.DataFrame:
         """
-        Run :meth:`series` for a pandas result, ignoring ``as_polars``.
+        This method runs :meth:`series` for a pandas result, ignoring ``as_polars``.
 
         Args:
             flow (str): The dataflow.
@@ -649,7 +680,7 @@ class EcbClient(BaseClient):
         kwargs: Mapping[str, Any],
     ) -> Path:
         """
-        Fetch with :meth:`series` and write the result.
+        This method fetches with :meth:`series` and writes the result.
 
         Args:
             path (str | Path): Destination.
@@ -670,7 +701,7 @@ class EcbClient(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`series` and write a CSV.
+        This method fetches with :meth:`series` and writes a CSV.
 
         Args:
             path (str | Path): Destination ``.csv`` path.
@@ -687,7 +718,7 @@ class EcbClient(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`series` and write an Excel workbook (sheet ``data``).
+        This method fetches with :meth:`series` and writes an Excel workbook (sheet ``data``).
 
         Args:
             path (str | Path): Destination ``.xlsx`` path.
@@ -704,7 +735,7 @@ class EcbClient(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`series` and write a Parquet file.
+        This method fetches with :meth:`series` and writes a Parquet file.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -721,7 +752,7 @@ class EcbClient(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`series` and write JSON records (ISO dates).
+        This method fetches with :meth:`series` and writes JSON records (ISO dates).
 
         Args:
             path (str | Path): Destination ``.json`` path.
@@ -747,7 +778,7 @@ class EcbClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the observations missing from an already-extracted set.
+        This method fetches only the observations missing from an already-extracted set.
 
         The file-free building block behind :meth:`update_csv`: it fetches with
         :meth:`series` and returns the rows whose key (series key and date; in
@@ -798,7 +829,7 @@ class EcbClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Incrementally update a CSV with new and revised observations.
+        This method incrementally updates a CSV with new and revised observations.
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the
@@ -853,7 +884,7 @@ class EcbClient(BaseClient):
 
 def _count(value: int | None, name: str) -> str | None:
     """
-    Check an observation count.
+    This function checks an observation count.
 
     Args:
         value (int | None): The count.
@@ -875,7 +906,7 @@ def _count(value: int | None, name: str) -> str | None:
 
 def _no_wide(kwargs: Mapping[str, Any]) -> None:
     """
-    Refuse the wide shape for incremental updates.
+    This function refuses the wide shape for incremental updates.
 
     Args:
         kwargs (Mapping[str, Any]): The :meth:`EcbClient.series` arguments.
@@ -890,7 +921,7 @@ def _no_wide(kwargs: Mapping[str, Any]) -> None:
 
 def _error_text(resp: requests.Response) -> str:
     """
-    Extract a short error message from an ECB error answer.
+    This function extracts a short error message from an ECB error answer.
 
     The service answers errors with ``application/problem+json``
     (``{"title": ..., "status": ..., "detail": ...}``); a "no series" detail

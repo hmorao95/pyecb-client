@@ -1,25 +1,37 @@
-"""Incremental CSV updates: the look-back window, shape checks, deletions and the upsert (no HTTP)."""
+"""This module provides incremental CSV updates: the look-back window, shape checks, deletions and the upsert (no HTTP)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import numbers  # Accepts numpy integers where ints are.
+import numbers  # For accepting numpy integers where ints are
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For reading and merging stored extracts
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
-from wrapkit.incremental import key_strings, read_existing, select_new, upsert
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+from wrapkit.incremental import (
+    key_strings,  # For key text
+    read_existing,  # For reading an extract
+    select_new,  # For picking new rows
+    upsert,  # For merging them
+)
+from wrapkit.io import write_frame  # For writing the updated CSV
+from wrapkit.log import package_logger  # For the package logger
 
-from pyecb.frames import _ACTION, _DATE, _KEY, _PERIOD, _VALUE, _dimension_columns
+from pyecb.frames import (
+    _ACTION,  # For the action column
+    _DATE,  # For the date column
+    _KEY,  # For the key column
+    _PERIOD,  # For the period column
+    _VALUE,  # For the value column
+    _dimension_columns,  # For an extract's dimension columns
+)
 
 if TYPE_CHECKING:
-    import datetime as dt
-    from collections.abc import Sequence
-    from pathlib import Path
+    import datetime as dt  # For the date type hint
+    from collections.abc import Sequence  # For the sequence type hint
+    from pathlib import Path  # For the CSV path type hint
 
 
 # The package logger (shared with the client).
@@ -37,7 +49,7 @@ _LOOKBACK_DAYS = 730
 
 def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     """
-    Return where a look-back re-fetch of a stored extract starts.
+    This function returns where a look-back re-fetch of a stored extract starts.
 
     Each series' last stored date is found (by ``key`` in the long shape, by
     the dimensions in the tidy one); the earliest of them, less ``days``, is
@@ -78,7 +90,7 @@ def _apply_update(
     path: Path, fresh: pd.DataFrame, gone: pd.DataFrame, *, tidy: bool
 ) -> pd.DataFrame:
     """
-    Merge fetched changes into a stored CSV extract.
+    This function merges fetched changes into a stored CSV extract.
 
     Args:
         path (Path): The stored CSV (it exists and is not empty).
@@ -111,7 +123,7 @@ def _apply_update(
 
 def _key_value(fresh: pd.DataFrame, *, tidy: bool) -> tuple[list[str], list[str]]:
     """
-    Return the key and compared columns of an extract.
+    This function returns the key and compared columns of an extract.
 
     Args:
         fresh (pd.DataFrame): A freshly fetched frame.
@@ -129,7 +141,7 @@ def _key_value(fresh: pd.DataFrame, *, tidy: bool) -> tuple[list[str], list[str]
 
 def _numeric(values: Sequence[str]) -> list[str]:
     """
-    Return the value columns to parse as numbers when reading a stored CSV.
+    This function returns the value columns to parse as numbers when reading a stored CSV.
 
     Args:
         values (Sequence[str]): The compared value columns.
@@ -142,7 +154,7 @@ def _numeric(values: Sequence[str]) -> list[str]:
 
 def _checked(prior: pd.DataFrame, path: str | Path, *, tidy: bool) -> pd.DataFrame:
     """
-    Check that a stored extract has the shape being updated.
+    This function checks that a stored extract has the shape being updated.
 
     Args:
         prior (pd.DataFrame): The stored rows.
@@ -167,7 +179,7 @@ def _drop_keys(
     prior: pd.DataFrame, gone: pd.DataFrame, keys: list[str]
 ) -> tuple[pd.DataFrame, int]:
     """
-    Remove stored rows whose key is among deleted observations.
+    This function removes stored rows whose key is among deleted observations.
 
     Args:
         prior (pd.DataFrame): The stored rows.
