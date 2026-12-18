@@ -1,16 +1,16 @@
-"""Tests for :mod:`pyecb.periods`."""
+"""This module tests :mod:`pyecb.periods`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
-from typing import TYPE_CHECKING
+import datetime as dt  # For dates, datetimes and time zones
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected timestamps
+import pytest  # For parametrize and raises
 
 from pyecb import (
-    parse_period,
-    periods,
+    parse_period,  # For the period parser under test
+    periods,  # For the bound and timestamp helpers
 )
 
 if TYPE_CHECKING:
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     ],
 )
 def test_parse_period(label: str, expected: str) -> None:
-    """Each frequency's label maps to the first day of its period."""
+    """This function checks that each frequency's label maps to the first day of its period."""
     assert parse_period(label) == pd.Timestamp(expected)
 
 
@@ -39,13 +39,13 @@ def test_parse_period(label: str, expected: str) -> None:
     "label", ["2024-13", "2024Q2", "2025-W53", "2024-02-30", "24", "2024-H1"]
 )
 def test_parse_period_rejects(label: str) -> None:
-    """Labels the ECB does not write are rejected."""
+    """This function checks that labels the ECB does not write are rejected."""
     with pytest.raises(ValueError, match="Cannot parse period"):
         parse_period(label)
 
 
 def test_bounds_and_timestamps() -> None:
-    """Bounds keep the ECB's labels; dates become ISO days; stamps get an offset."""
+    """This function checks that bounds keep the ECB's labels; dates become ISO days; stamps get an offset."""
     assert periods._bound(None, "start") is None
     assert periods._bound(" 2024-q2 ", "start") == "2024-Q2"
     assert periods._bound(dt.date(2024, 6, 3), "start") == "2024-06-03"

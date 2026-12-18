@@ -1,17 +1,17 @@
-"""Tests for :mod:`pyecb.__main__` (``python -m pyecb``)."""
+"""This module tests :mod:`pyecb.__main__` (``python -m pyecb``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import runpy
-import sys
+import runpy  # For running python -m pyecb in process
+import sys  # For swapping sys.argv
 
-import pytest
+import pytest  # For raises, capsys and monkeypatch
 
 
 def test_python_m_runs_the_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``python -m pyecb`` runs the same CLI as the console script."""
+    """This function checks that ``python -m pyecb`` runs the same CLI as the console script."""
     monkeypatch.setattr(sys, "argv", ["pyecb-client", "--help"])
     with pytest.raises(SystemExit) as excinfo:
         runpy.run_module("pyecb", run_name="__main__")

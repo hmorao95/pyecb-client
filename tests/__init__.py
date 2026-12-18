@@ -1,1 +1,1 @@
-"""Tests for pyecb (never the network, but for the live-marked test)."""
+"""This module tests pyecb (never the network, but for the live-marked test)."""

@@ -1,21 +1,25 @@
 """
-Fakes shared by the tests: an in-memory ECB service and a fake HTTP session.
+This module provides fakes shared by the tests: an in-memory ECB service and a fake HTTP session.
 
 The fake service answers with synthetic structure messages and ``csvdata``
 answers in the ECB Data Portal's layout, with made-up values
 (``tests/fixtures``, written by ``tests/fixtures/make_synthetic.py``).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+import json  # For encoding JSON bodies
+from pathlib import Path  # For the fixtures folder path
+from typing import (
+    TYPE_CHECKING,  # For type-only imports
+    Any,  # For untyped arguments
+    cast,  # For typing the fake session
+)
 
-import requests
+import requests  # For the response type the fake mimics
 
 from pyecb import (
-    EcbClient,
+    EcbClient,  # For the client built on a fake session
 )
 
 if TYPE_CHECKING:
@@ -26,7 +30,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _load(name: str) -> str:
-    """Read one fixture as text."""
+    """This function reads one fixture as text."""
     return (FIXTURES / name).read_text("utf-8")
 
 
@@ -47,20 +51,20 @@ _DATA = {
 # A fake ECB service
 # --------------------------------------------------------------------------- #
 class FakeEcb:
-    """An in-memory stand-in for the ECB Data Portal."""
+    """This class is an in-memory stand-in for the ECB Data Portal."""
 
     def __init__(self) -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.answers: dict[str, str] = {k: _load(v) for k, v in _DATA.items()}
         self.updated = _load("exr_updated.csv")
         self.calls: list[tuple[str, dict[str, str]]] = []
 
     def data_calls(self) -> list[tuple[str, dict[str, str]]]:
-        """The data requests so far."""
+        """This method returns the data requests so far."""
         return [(p, q) for p, q in self.calls if p.startswith("data/")]
 
     def request(self, path: str, params: Any = (), *, missing_ok: bool = False) -> str:
-        """Answer one request like the service would."""
+        """This method answers one request like the service would."""
         query = dict(params)
         self.calls.append((path, query))
         if path == "dataflow/ECB":
@@ -84,10 +88,10 @@ _EXR_DIMS_LOWER = [d.lower() for d in _EXR_DIMS]
 
 
 class FakeResponse:
-    """A minimal stand-in for :class:`requests.Response`."""
+    """This class is a minimal stand-in for :class:`requests.Response`."""
 
     def __init__(self, status: int, body: Any = None, text: str = "") -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.status_code = status
         self._body = body
         self.text = text if body is None else json.dumps(body)
@@ -96,7 +100,7 @@ class FakeResponse:
         self.headers: dict[str, str] = {}
 
     def json(self) -> Any:
-        """Return the decoded body, or fail like a non-JSON answer."""
+        """This method returns the decoded body, or fails like a non-JSON answer."""
         if self._body is None:
             msg = "not JSON"
             raise ValueError(msg)
@@ -104,22 +108,22 @@ class FakeResponse:
 
 
 class FakeSession:
-    """Answers GETs from a queue of responses and records the calls."""
+    """This class answers GETs from a queue of responses and records the calls."""
 
     def __init__(self, *responses: FakeResponse) -> None:
-        """Set up the fake."""
+        """This method sets up the fake."""
         self.responses = list(responses)
         self.calls: list[dict[str, Any]] = []
         self.headers: dict[str, str] = {}
 
     def get(self, url: str, **kwargs: Any) -> FakeResponse:
-        """Return the next queued response."""
+        """This method returns the next queued response."""
         self.calls.append({"url": url, **kwargs})
         return self.responses.pop(0)
 
 
 def _session_client(session: FakeSession, **kwargs: Any) -> EcbClient:
-    """Build a client on a fake session (the throttle's sleeps are recorded)."""
+    """This function builds a client on a fake session (the throttle's sleeps are recorded)."""
     return EcbClient(
         requests_per_second=None,
         session=cast("requests.Session", session),

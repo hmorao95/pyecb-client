@@ -1,19 +1,22 @@
-"""Turning ``csvdata`` answers into DataFrames: the long, wide and tidy shapes (no HTTP)."""
+"""This module turns ``csvdata`` answers into DataFrames: the long, wide and tidy shapes (no HTTP)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io  # Reads CSV answers from text.
-import math  # Tells NaN cells apart.
+import io  # For reading CSV answers from text
+import math  # For telling NaN cells apart
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-from itertools import starmap  # Pairs each unit with its multiplier.
+from itertools import starmap  # For pairing each unit with its multiplier
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For building, typing and reshaping DataFrames
 
 # Shared plumbing of the wrappers (logging, retries, frames, CLI).
-from wrapkit.frames import empty_tidy, tidy_frame
+from wrapkit.frames import (
+    empty_tidy,  # For the empty tidy frame
+    tidy_frame,  # For the shared tidy shape
+)
 
-from pyecb.periods import _period_start
+from pyecb.periods import _period_start  # For the first day of each period
 
 # The columns the long frame always has besides the dimensions and attributes.
 _KEY = "key"
@@ -45,7 +48,7 @@ _MULTIPLIERS = {
 # --------------------------------------------------------------------------- #
 def _read_csv(text: str) -> pd.DataFrame:
     """
-    Read a ``csvdata`` answer as text, with lower-case column names.
+    This function reads a ``csvdata`` answer as text, with lower-case column names.
 
     Only empty cells count as missing: ``NA`` is a code (Namibia).
 
@@ -66,7 +69,7 @@ def _read_csv(text: str) -> pd.DataFrame:
 
 def _dimension_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Return a long frame's dimension columns.
+    This function returns a long frame's dimension columns.
 
     In every ``csvdata`` answer the dimensions follow ``KEY``, one per dot-
     separated part after the dataflow id (``EXR.D.USD.EUR.SP00.A``).
@@ -86,7 +89,7 @@ def _dimension_columns(frame: pd.DataFrame) -> list[str]:
 
 def _typed(text: str) -> pd.DataFrame:
     """
-    Build the typed long frame from a ``csvdata`` answer.
+    This function builds the typed long frame from a ``csvdata`` answer.
 
     One row per series and observation: ``key``, the dimensions, the raw
     ``time_period`` label, ``date`` (the period start), ``obs_value`` (float)
@@ -113,7 +116,7 @@ def _typed(text: str) -> pd.DataFrame:
 
 def _cell(value: object) -> str:
     """
-    Return a cell as trimmed text, with missing values as ``""``.
+    This function returns a cell as trimmed text, with missing values as ``""``.
 
     Args:
         value (object): A cell (text, NaN, ``pd.NA`` or ``None``).
@@ -132,7 +135,7 @@ def _cell(value: object) -> str:
 
 def _unit_label(unit: object, mult: object) -> object:
     """
-    Combine ``UNIT`` and ``UNIT_MULT`` into the tidy ``unit``.
+    This function combines ``UNIT`` and ``UNIT_MULT`` into the tidy ``unit``.
 
     Args:
         unit (object): The ``UNIT`` code (``EUR``, ``PCPA``) or NaN.
@@ -153,7 +156,7 @@ def _unit_label(unit: object, mult: object) -> object:
 
 def _deleted(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Return the observations an ``updatedAfter`` answer marks as deleted.
+    This function returns the observations an ``updatedAfter`` answer marks as deleted.
 
     Args:
         frame (pd.DataFrame): A long frame.
@@ -169,7 +172,7 @@ def _deleted(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _live(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Drop the observations an ``updatedAfter`` answer marks as deleted.
+    This function drops the observations an ``updatedAfter`` answer marks as deleted.
 
     Args:
         frame (pd.DataFrame): A long frame.
@@ -184,7 +187,7 @@ def _live(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Reshape a long frame to the tidy shape.
+    This function reshapes a long frame to the tidy shape.
 
     Columns ``date``, the key's dimensions (lower case), ``value`` and
     ``unit`` (``UNIT`` with ``UNIT_MULT`` folded in, see :func:`_unit_label`).
@@ -224,7 +227,7 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _to_wide(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Pivot a long frame to one column per series key.
+    This function pivots a long frame to one column per series key.
 
     Args:
         frame (pd.DataFrame): The typed long frame.

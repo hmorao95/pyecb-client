@@ -1,8 +1,8 @@
-"""Sphinx configuration for the pyecb-client documentation site."""
+"""This module holds the Sphinx configuration for the pyecb-client documentation site."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from importlib import metadata
+from importlib import metadata  # For the installed package version shown in the docs
 
 project = "pyecb-client"
 author = "Hugo Morão"

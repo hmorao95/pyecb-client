@@ -1,5 +1,5 @@
 """
-Public package interface for :mod:`pyecb`.
+This module defines the public package interface for :mod:`pyecb`.
 
 This package wraps the ECB Data Portal, the European Central Bank's SDMX 2.1
 web service: euro reference exchange rates, key interest rates and money
@@ -24,13 +24,20 @@ Exports:
     main: Entry point for the ``python-fire`` command-line interface.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pyecb.cli import main
-from pyecb.client import BASE_URL, RATE_LIMIT, EcbClient
-from pyecb.exceptions import RateLimitError
-from pyecb.keys import KeySpec, build_key
-from pyecb.periods import parse_period
+from pyecb.cli import main  # For re-exporting the console-script entry point
+from pyecb.client import (
+    BASE_URL,  # For re-exporting the base URL
+    RATE_LIMIT,  # For re-exporting the request limit
+    EcbClient,  # For re-exporting the client
+)
+from pyecb.exceptions import RateLimitError  # For re-exporting the rate-limit error
+from pyecb.keys import (
+    KeySpec,  # For re-exporting the key type
+    build_key,  # For re-exporting the key builder
+)
+from pyecb.periods import parse_period  # For re-exporting the period label parser
 
 #: The package version (also in pyproject.toml and CITATION.cff).
 __version__ = "0.3.1"

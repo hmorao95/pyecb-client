@@ -1,18 +1,22 @@
 """
-Dataflow references and series keys (no HTTP).
+This module handles dataflow references and series keys (no HTTP).
 
 A dataflow is an id or ``AGENCY,ID[,VERSION]`` (the agency is ``ECB``); a
 series key has one code per dimension, ``+`` between alternatives and an
 empty part for a wildcard (``D.USD+JPY.EUR.SP00.A``).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import re  # Validates keys, flows and period labels.
+import re  # For validating keys and flows
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-from collections.abc import Iterable, Mapping, Sequence  # Keys and code lists.
-from typing import Any
+from collections.abc import (
+    Iterable,  # For iterable codes
+    Mapping,  # For dimension mappings
+    Sequence,  # For ordered dimension lists
+)
+from typing import Any  # For untyped dimension values
 
 # The maintenance agency of every ECB dataflow.
 _AGENCY = "ECB"
@@ -37,7 +41,7 @@ _KEY_TEXT = re.compile(r"^[A-Z0-9_+.\-]*$")
 # --------------------------------------------------------------------------- #
 def _flow_ref(flow: str) -> str:
     """
-    Normalise and check a dataflow reference.
+    This function normalises and checks a dataflow reference.
 
     Args:
         flow (str): ``EXR`` or ``ECB,EXR,1.0`` (any case).
@@ -57,7 +61,7 @@ def _flow_ref(flow: str) -> str:
 
 def _flow_id(flow: str) -> str:
     """
-    Return the bare dataflow id of a reference.
+    This function returns the bare dataflow id of a reference.
 
     Args:
         flow (str): ``EXR`` or ``ECB,EXR,1.0``.
@@ -71,7 +75,7 @@ def _flow_id(flow: str) -> str:
 
 def _codes_text(value: str | Sequence[str] | None) -> str:
     """
-    Render one dimension's value in a key: a code, ``+`` alternatives or a wildcard.
+    This function renders one dimension's value in a key: a code, ``+`` alternatives or a wildcard.
 
     Args:
         value (str | Sequence[str] | None): A code (``"USD"`` or
@@ -90,7 +94,7 @@ def _codes_text(value: str | Sequence[str] | None) -> str:
 
 def build_key(dimensions: Sequence[str], values: Mapping[str, Any]) -> str:
     """
-    Build a series key from dimension values, in the data structure's order.
+    This function builds a series key from dimension values, in the data structure's order.
 
     Dimension ids match ignoring case (``currency`` or ``CURRENCY``). A
     dimension left out, or given ``None`` or an empty list, is a wildcard.
@@ -120,7 +124,7 @@ def build_key(dimensions: Sequence[str], values: Mapping[str, Any]) -> str:
 
 def _key_text(key: str) -> str:
     """
-    Normalise and check a key string.
+    This function normalises and checks a key string.
 
     The ECB's codes are upper case and the service matches them exactly
     (a lower-case key finds nothing), so the key is upper-cased.

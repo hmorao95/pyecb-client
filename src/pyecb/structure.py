@@ -1,12 +1,12 @@
-"""Reading SDMX-ML 2.1 structure messages: dataflows, dimensions and codes (no HTTP)."""
+"""This module reads SDMX-ML 2.1 structure messages: dataflows, dimensions and codes (no HTTP)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
-import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see _xml
-from typing import NamedTuple
+import xml.etree.ElementTree as ET  # For parsing structure messages  # ruff: ignore[suspicious-xml-etree-import] - safe for this input; see _xml
+from typing import NamedTuple  # For the component and structure records
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For the dataflow list frame
 
 # SDMX-ML 2.1 namespaces of the structure messages.
 _NS = {
@@ -21,7 +21,7 @@ _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 # Structure messages
 # --------------------------------------------------------------------------- #
 class _Component(NamedTuple):
-    """A dimension or attribute of a data structure."""
+    """This class is a dimension or attribute of a data structure."""
 
     id: str
     position: int | None
@@ -29,7 +29,7 @@ class _Component(NamedTuple):
 
 
 class _Structure(NamedTuple):
-    """The parts of a dataflow's structure message this package uses."""
+    """This class holds the parts of a dataflow's structure message this package uses."""
 
     flow: str
     name: str
@@ -42,7 +42,7 @@ class _Structure(NamedTuple):
 
 def _xml(text: str) -> ET.Element:
     """
-    Parse a structure message.
+    This function parses a structure message.
 
     The message comes from the ECB over HTTPS. The standard-library parser
     (expat >= 2.4.1, bundled with every supported Python) never resolves
@@ -67,7 +67,7 @@ def _xml(text: str) -> ET.Element:
 
 def _name(element: ET.Element) -> str:
     """
-    Return an element's English name (or its first name, or its id).
+    This function returns an element's English name (or its first name, or its id).
 
     Args:
         element (ET.Element): A dataflow, concept, codelist or code.
@@ -86,7 +86,7 @@ def _name(element: ET.Element) -> str:
 
 def _parse_dataflows(text: str) -> pd.DataFrame:
     """
-    Read the dataflow list.
+    This function reads the dataflow list.
 
     Args:
         text (str): A ``dataflow/ECB`` structure message.
@@ -110,7 +110,7 @@ def _parse_dataflows(text: str) -> pd.DataFrame:
 
 def _component(element: ET.Element) -> _Component:
     """
-    Read a dimension or attribute definition.
+    This function reads a dimension or attribute definition.
 
     Args:
         element (ET.Element): A ``str:Dimension`` or ``str:Attribute``.
@@ -129,7 +129,7 @@ def _component(element: ET.Element) -> _Component:
 
 def _parse_structure(text: str, flow: str) -> _Structure:
     """
-    Read a dataflow's structure message (with its children or descendants).
+    This function reads a dataflow's structure message (with its children or descendants).
 
     Only the dimensions of the dimension list count: ``str:Dimension`` also
     appears inside attribute relationships.
