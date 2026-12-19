@@ -229,6 +229,10 @@ returns a `polars.DataFrame` in any shape.
 - With `updated_after=...` a run instead asks the ECB only for what changed
   after that time (`updatedAfter`) and also removes the observations the ECB
   reports as deleted. A plain re-fetch cannot see deletions.
+- The update is wrapkit's `update_frame` (the deletions are removed before
+  it): the file is sorted by the key and has the same bytes on every run. A
+  stored file with other columns raises `wrapkit.incremental.SchemaChangeError`
+  instead of mixing rows.
 
 The window is anchored on the stored data, not on the file's modification
 time, so a copied, restored or checked-out file still picks up every revision
@@ -359,7 +363,7 @@ src/pyecb/
   frames.py            Turning `csvdata` answers into DataFrames: the long,
                        wide and tidy shapes (no HTTP).
   incremental.py       Incremental CSV updates: the look-back window, shape
-                       checks, deletions and the upsert (no HTTP).
+                       checks, deletions and the update (no HTTP).
   keys.py              Dataflow references and series keys (no HTTP).
   periods.py           ECB period labels: parsing them into dates, period
                        bounds and timestamps (no HTTP).

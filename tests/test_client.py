@@ -23,6 +23,8 @@ import pandas as pd  # For timestamps and reading written files
 import polars as pl  # For the polars DataFrame check
 import pytest  # For parametrize, raises, approx and monkeypatch
 import requests  # For the connection error a dropped request raises
+from wrapkit import incremental as wrapkit_incremental  # For refusing its writes
+from wrapkit.incremental import SchemaChangeError  # For the column-change error
 from wrapkit.testing import (
     FakeResponse as WrapkitResponse,  # For wrapkit's canned response
 )
@@ -602,9 +604,11 @@ def _no_writes(monkeypatch: pytest.MonkeyPatch) -> None:
         msg = "the file should not be rewritten"
         raise AssertionError(msg)
 
-    # The client writes a new extract; incremental rewrites a stored one.
+    # The client writes a new extract; incremental removes deleted rows from a
+    # stored one, and wrapkit's update_frame writes the update.
     monkeypatch.setattr(client_module, "write_frame", refuse)
     monkeypatch.setattr(incremental, "write_frame", refuse)
+    monkeypatch.setattr(wrapkit_incremental, "write_frame", refuse)
 
 
 @pytest.mark.parametrize("tidy", [False, True])
@@ -700,7 +704,10 @@ def test_update_csv_updated_after_revises_and_deletes(
 
 
 def test_update_csv_only_deletions(
-    client: EcbClient, fake: FakeEcb, tmp_path: Path
+    client: EcbClient,
+    fake: FakeEcb,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """This function checks that a delta with nothing but deletions removes rows."""
     path = tmp_path / "usd.csv"
@@ -711,6 +718,12 @@ def test_update_csv_only_deletions(
         path, "EXR", "D.USD.EUR.SP00.A", updated_after="2026-11-01"
     ).empty
     assert len(pd.read_csv(path)) == 2
+    # The same deletion again finds nothing to remove: the file is left alone.
+    with monkeypatch.context() as patch:
+        _no_writes(patch)
+        assert client.update_csv(
+            path, "EXR", "D.USD.EUR.SP00.A", updated_after="2026-11-01"
+        ).empty
 
 
 def test_update_csv_nothing_changed(
@@ -730,6 +743,19 @@ def test_update_csv_nothing_changed(
         ).empty
     assert client.update_csv(tmp_path / "none.csv", "EXR", "D.XXX.EUR.SP00.A").empty
     assert not (tmp_path / "none.csv").exists()
+
+
+def test_update_csv_refuses_other_columns(client: EcbClient, tmp_path: Path) -> None:
+    """This function checks that a stored file with other columns raises and is left as it is."""
+    path = tmp_path / "usd.csv"
+    client.update_csv(path, "EXR", "D.USD.EUR.SP00.A")
+    stored = pd.read_csv(path, dtype=str)
+    assert stored.equals(stored.sort_values(["key", "date"]).reset_index(drop=True))
+    stored.drop(columns=stored.columns[-1]).to_csv(path, index=False)
+    written = path.read_bytes()
+    with pytest.raises(SchemaChangeError, match="add"):
+        client.update_csv(path, "EXR", "D.USD.EUR.SP00.A")
+    assert path.read_bytes() == written
 
 
 def test_update_csv_shape_mismatch(client: EcbClient, tmp_path: Path) -> None:

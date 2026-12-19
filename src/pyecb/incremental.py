@@ -1,4 +1,4 @@
-"""This module provides incremental CSV updates: the look-back window, shape checks, deletions and the upsert (no HTTP)."""
+"""This module provides incremental CSV updates: the look-back window, shape checks, deletions and the update (no HTTP)."""
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
@@ -13,10 +13,9 @@ import pandas as pd  # For reading and merging stored extracts
 from wrapkit.incremental import (
     key_strings,  # For key text
     read_existing,  # For reading an extract
-    select_new,  # For picking new rows
-    upsert,  # For merging them
+    update_frame,  # For the shared CSV update
 )
-from wrapkit.io import write_frame  # For writing the updated CSV
+from wrapkit.io import write_frame  # For writing the CSV without deleted rows
 from wrapkit.log import package_logger  # For the package logger
 
 from pyecb.frames import (
@@ -90,35 +89,85 @@ def _apply_update(
     path: Path, fresh: pd.DataFrame, gone: pd.DataFrame, *, tidy: bool
 ) -> pd.DataFrame:
     """
-    This function merges fetched changes into a stored CSV extract.
+    This function creates or updates a CSV extract: deletions first, then wrapkit's ``update_frame``.
+
+    The observations the ECB reports as deleted are removed from the stored
+    file first (``update_frame`` only adds and revises). The new and revised
+    rows are then upserted on the series key and date (in the tidy shape,
+    the dimensions and date) and the file is sorted by that key, with the
+    same bytes on every run. A stored file of the other shape is refused
+    with the error naming the missing value column; any other change of
+    columns raises ``wrapkit.incremental.SchemaChangeError``.
 
     Args:
-        path (Path): The stored CSV (it exists and is not empty).
+        path (Path): The CSV to create or update.
         fresh (pd.DataFrame): New or revised observations.
         gone (pd.DataFrame): Observations the ECB has deleted.
         tidy (bool): Whether the extract is in the tidy shape.
 
     Returns:
-        pd.DataFrame: The rows added or revised.
+        pd.DataFrame: The rows added or revised (all of ``fresh`` when the
+        file was created).
     """
     basis = gone if fresh.empty else fresh
     if basis.empty:
         _log.info("%s is already up to date", path)
         return fresh
     keys, values = _key_value(basis, tidy=tidy)
-    prior = _checked(read_existing(path, basis, _numeric(values)), path, tidy=tidy)
-    prior, removed = _drop_keys(prior, gone, keys)
-    delta = fresh if fresh.empty else select_new(fresh, prior, keys, values)
-    if delta.empty and not removed:
+    removed, rows = _remove_deleted(path, gone, keys, values, tidy=tidy)
+    if fresh.empty:
+        if removed:
+            _log.info(
+                "Upserted 0 new/revised rows into %s, removed %d (%d rows total)",
+                path, removed, rows,
+            )  # fmt: skip
+        else:
+            _log.info("%s is already up to date", path)
+        return fresh
+    result = update_frame(
+        path, fresh, keys, value_cols=values, number_cols=_numeric(values)
+    )
+    if result.created and not removed:
+        _log.info("Created %s with %d rows", path, result.rows)
+    elif not result.written and not removed:
         _log.info("%s is already up to date", path)
-        return delta
-    combined = upsert(prior, fresh, keys)
-    write_frame(combined, path, "csv")
-    _log.info(
-        "Upserted %d new/revised rows into %s, removed %d (%d rows total)",
-        len(delta), path, removed, len(combined),
-    )  # fmt: skip
-    return delta
+    else:
+        _log.info(
+            "Upserted %d new/revised rows into %s, removed %d (%d rows total)",
+            len(result.changes), path, removed, result.rows,
+        )  # fmt: skip
+    return result.changes
+
+
+def _remove_deleted(
+    path: Path, gone: pd.DataFrame, keys: list[str], values: list[str], *, tidy: bool
+) -> tuple[int, int]:
+    """
+    This function removes the deleted observations from a stored CSV and checks its shape.
+
+    The file is rewritten only when a row was removed. A file of the other
+    shape raises :func:`_checked`'s ``ValueError``.
+
+    Args:
+        path (Path): The CSV; a missing or zero-byte file holds nothing.
+        gone (pd.DataFrame): Observations the ECB has deleted.
+        keys (list[str]): The key columns.
+        values (list[str]): The compared columns.
+        tidy (bool): Whether the extract is in the tidy shape.
+
+    Returns:
+        tuple[int, int]: How many rows were removed, and how many remain.
+    """
+    if not path.exists() or not path.stat().st_size:
+        return 0, 0
+    if gone.empty:
+        _checked(pd.read_csv(path, nrows=0, dtype=str), path, tidy=tidy)
+        return 0, 0
+    prior = _checked(read_existing(path, gone, _numeric(values)), path, tidy=tidy)
+    kept, removed = _drop_keys(prior, gone, keys)
+    if removed:
+        write_frame(kept, path, "csv")
+    return removed, len(kept)
 
 
 def _key_value(fresh: pd.DataFrame, *, tidy: bool) -> tuple[list[str], list[str]]:
@@ -179,7 +228,7 @@ def _drop_keys(
     prior: pd.DataFrame, gone: pd.DataFrame, keys: list[str]
 ) -> tuple[pd.DataFrame, int]:
     """
-    This function removes stored rows whose key is among deleted observations.
+    This function removes stored rows whose key is among deleted observations (``gone`` is not empty).
 
     Args:
         prior (pd.DataFrame): The stored rows.
@@ -189,8 +238,6 @@ def _drop_keys(
     Returns:
         tuple[pd.DataFrame, int]: The remaining rows and how many were removed.
     """
-    if gone.empty:
-        return prior, 0
     stored = key_strings(prior, keys).apply(tuple, axis=1)
     dropped = set(key_strings(gone, keys).apply(tuple, axis=1))
     mask = stored.isin(dropped).to_numpy()
