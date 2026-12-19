@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method"
   or "This function".
+- `tests/fixtures/NOTICE.md` now says that commits from 2026-11-03 to
+  2026-12-05 and the v0.1.0 to v0.1.4 release archives held real ECB
+  answers cut to a few rows, and credits the ECB (and Eurostat for HICP) as
+  their source.
 
 ## [0.3.1] - 2026-12-14
 
