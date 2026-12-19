@@ -1,8 +1,12 @@
 # pyecb-client
+*This project is independent and not affiliated with or endorsed by the European Central Bank (ECB).*
+*It was built to make research data extraction from the European Central Bank (ECB) less burdensome and more reproducible: every request is rate-limited and logged.*
 
 [![Tests](https://github.com/hmorao95/pyecb-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyecb-client/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/pyecb-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/pyecb-client/actions/workflows/docs.yml)
 [![PyPI](https://img.shields.io/pypi/v/pyecb-client.svg)](https://pypi.org/project/pyecb-client/)
+[![Downloads](https://static.pepy.tech/badge/pyecb-client/month)](https://pepy.tech/projects/pyecb-client)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/pyecb-client)](https://github.com/hmorao95/pyecb-client/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
