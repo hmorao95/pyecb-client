@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- `update_csv` now runs on wrapkit's shared update,
+  `wrapkit.incremental.update_frame`, instead of chaining its steps here. What
+  it adds, keeps, removes and returns is unchanged, and so are the look-back
+  window, the CLI's status line and, with `updated_after`, the removal of the
+  observations the ECB reports as deleted (done on the stored file before the
+  update), but:
+  - the first run's file is now sorted by the key (series key and date; in the
+    tidy shape the dimensions and date), as later runs already were (it used
+    to keep the fetch order);
+  - a stored file with other columns raises
+    `wrapkit.incremental.SchemaChangeError` instead of being merged into a
+    mixed file; a file of the other shape keeps its error naming the missing
+    `obs_value` or `value` column.
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
 - Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). `EcbClient` subclasses
   `BaseClient`, so every answer is now recorded with its time and hashes and

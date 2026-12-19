@@ -840,6 +840,9 @@ class EcbClient(BaseClient):
         appended, changed values overwrite stale ones, and stored history
         is kept. An unchanged file is left untouched. An explicit ``start``
         replaces the look-back. Use the same key and filters on every run.
+        The update is wrapkit's ``update_frame``: the file is sorted by the
+        key and has the same bytes on every run, and a stored file with
+        other columns raises ``wrapkit.incremental.SchemaChangeError``.
 
         With ``updated_after`` the run asks the ECB instead for what changed
         after that time (``updatedAfter``), and also removes the observations
@@ -872,12 +875,8 @@ class EcbClient(BaseClient):
         deleted = _deleted(long)
         fresh = _to_tidy(live) if tidy else live
         gone = _to_tidy(deleted) if tidy else deleted
-        if not stored:
-            if fresh.empty:
-                _log.info("Nothing to write to %s", path)
-                return fresh
-            write_frame(fresh, path, "csv")
-            _log.info("Created %s with %d rows", path, len(fresh))
+        if not stored and fresh.empty:
+            _log.info("Nothing to write to %s", path)
             return fresh
         return _apply_update(path, fresh, gone, tidy=tidy)
 
