@@ -158,6 +158,11 @@ percent per annum, `PCCH` percentage change) and `UNIT_MULT` (a power of ten:
 folds the two together: `EUR millions`, `PCPA`, `USD`. `ecb.codes(flow,
 "unit")` names the codes.
 
+Some dataflows, such as the balance of payments (`BPS`) and the national
+accounts (`MNA`), have no `UNIT`: the unit is the key's dimension
+`UNIT_MEASURE`. The tidy `unit` then uses that code, also with the multiplier,
+and `ecb.codes(flow, "unit_measure")` names it.
+
 ### Dataflows worth knowing
 
 | Flow | What | Example key |
@@ -204,7 +209,7 @@ gives smaller answers.
 | `date` | the period start (`datetime64[ns]`) |
 | the key's dimensions | `freq`, `currency`, `currency_denom`, ... (string) |
 | `value` | float |
-| `unit` | `UNIT` with `UNIT_MULT` folded in (`EUR millions`), or `<NA>` |
+| `unit` | `UNIT`, or else `UNIT_MEASURE`, with `UNIT_MULT` folded in (`EUR millions`); `<NA>` without a unit, and with `attributes=False`, which leaves out the multiplier |
 
 Rows are sorted by the dimensions, then date.
 

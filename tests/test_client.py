@@ -333,6 +333,67 @@ def test_tidy_without_attributes(client: EcbClient, fake: FakeEcb) -> None:
     assert tidy["value"].tolist() == [1.1193]
 
 
+def _bps(*rows: tuple[str, str], attributes: bool = True) -> str:
+    """
+    This function builds a made-up balance-of-payments answer, whose unit is a dimension.
+
+    Args:
+        *rows (tuple[str, str]): Period and value of each observation.
+        attributes (bool): Whether the answer has the attributes, as without
+            ``detail=dataonly``.
+
+    Returns:
+        str: The ``csvdata`` body.
+    """
+    head = "KEY,FREQ,REF_AREA,UNIT_MEASURE,TIME_PERIOD,OBS_VALUE"
+    lines: list[str] = [head + ",OBS_STATUS,UNIT_MULT" * attributes]
+    lines += [
+        f"BPS.Q.I9.EUR,Q,I9,EUR,{period},{value}" + ",A,6" * attributes
+        for period, value in rows
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_tidy_unit_measure(client: EcbClient, fake: FakeEcb) -> None:
+    """This function checks that a UNIT_MEASURE dimension gives the unit, with the multiplier."""
+    fake.answers["data/BPS/Q.I9.EUR"] = _bps(("2025-Q4", "12345.6"))
+    tidy = client.series("BPS", "Q.I9.EUR", tidy=True)
+    assert tidy["unit"].tolist() == ["EUR millions"]
+    assert tidy["unit_measure"].tolist() == ["EUR"]
+    assert tidy["value"].tolist() == [12345.6]
+
+
+def test_tidy_unit_measure_without_multiplier(client: EcbClient, fake: FakeEcb) -> None:
+    """This function checks that no unit is claimed when the answer leaves out the multiplier."""
+    fake.answers["data/BPS/Q.I9.EUR"] = _bps(("2025-Q4", "1.5"), attributes=False)
+    tidy = client.series("BPS", "Q.I9.EUR", attributes=False, tidy=True)
+    assert tidy["unit"].isna().all()
+
+
+def test_update_csv_fills_missing_units(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a stored tidy CSV without units gets them for the rows fetched again."""
+    path = tmp_path / "bps.csv"
+    path.write_text(
+        "date,freq,ref_area,unit_measure,value,unit\n"
+        "2020-01-01,Q,I9,EUR,1.0,\n2025-10-01,Q,I9,EUR,2.0,\n",
+        encoding="utf-8",
+    )
+    fake.answers["data/BPS/Q.I9.EUR"] = _bps(("2025-Q4", "2.0"))
+    delta = client.update_csv(path, "BPS", "Q.I9.EUR", tidy=True)
+    assert len(delta) == 1
+    units = pd.read_csv(path)["unit"]
+    assert units.isna().tolist() == [True, False]
+
+    fake.answers["data/BPS/Q.I9.EUR"] = _bps(("2020-Q1", "1.0"), ("2025-Q4", "2.0"))
+    delta = client.update_csv(path, "BPS", "Q.I9.EUR", tidy=True, start="2020")
+    assert len(delta) == 1
+    stored = pd.read_csv(path)
+    assert stored["unit"].tolist() == ["EUR millions"] * 2
+    assert stored["value"].tolist() == [1.0, 2.0]
+
+
 def _with_delete(text: str) -> str:
     """This function marks the first observation of an updatedAfter answer as deleted."""
     lines = text.splitlines()

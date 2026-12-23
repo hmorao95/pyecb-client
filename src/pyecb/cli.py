@@ -42,7 +42,16 @@ if TYPE_CHECKING:
 
 
 # Columns the CLI prints for the long shape, when present.
-_MAIN_COLUMNS = (_KEY, _PERIOD, _VALUE, "obs_status", "unit", "unit_mult", "title")
+_MAIN_COLUMNS = (
+    _KEY,
+    _PERIOD,
+    _VALUE,
+    "obs_status",
+    "unit",
+    "unit_measure",
+    "unit_mult",
+    "title",
+)
 
 
 # Marks the handlers the CLI installs, so reconfiguring replaces them.
@@ -294,7 +303,11 @@ class _Cli:
         frame = self._ecb.series_info(flow, _dims(dims) if dims else key)
         if not out and not frame.empty:
             frame = frame[
-                [c for c in (_KEY, "title", "unit", "unit_mult") if c in frame.columns]
+                [
+                    c
+                    for c in (_KEY, "title", "unit", "unit_measure", "unit_mult")
+                    if c in frame.columns
+                ]
             ]
         return self._show(frame, out)
 

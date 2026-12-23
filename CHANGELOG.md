@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- `series(..., tidy=True)` gave `<NA>` as `unit` for dataflows whose unit is
+  the dimension `UNIT_MEASURE`, such as the balance of payments (`BPS`) and the
+  national accounts (`MNA`), so nothing said that the values are in millions.
+  The unit is now that code with the multiplier: `EUR millions`. Values are
+  unchanged. With `attributes=False` the ECB leaves out the multiplier and the
+  unit stays `<NA>`. The CLI prints `unit_measure` next to `unit_mult`.
+- What this does to a tidy CSV of such a dataflow kept with `update_csv`: the
+  next update gives a unit to the rows of its look-back window (two years by
+  default) and returns them all as revised, while older rows keep an empty
+  `unit`. To fill the whole file, run `update_csv` once with `start` at or
+  before the first stored date.
+
 ### Changed
 
 - `update_csv` now runs on wrapkit's shared update,
