@@ -204,6 +204,10 @@ Checked live in November 2026 with small, sequential requests.
     estimated, ...), `TIME_FORMAT` (`P1D`, `P1M`, `P7D`).
 - The tidy `unit` is `UNIT`, with the `UNIT_MULT` word appended when it is not
   0 (`EUR millions`). The values are never scaled.
+- `BPS` and `MNA` have no `UNIT`; their unit is the dimension `UNIT_MEASURE`,
+  next to the attribute `UNIT_MULT` (live, 2026-12-23). The tidy `unit` falls
+  back on it, but only when the answer has `UNIT_MULT` (`detail=dataonly` does
+  not, and the code alone would hide the multiplier).
 - `OBS_COM` can hold long quoted text with commas. The ICP dataflow's
   November 2025 comment announces its replacement by `HICP` in February 2026.
   `ICP` stops at 2025-12; `HICP` (DSD `ECB_ICP3`, with a `DATA_PROVIDER`

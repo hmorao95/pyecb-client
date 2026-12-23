@@ -581,7 +581,8 @@ class EcbClient(BaseClient):
 
         ``wide=True`` pivots to ``date`` plus one column per series key;
         ``tidy=True`` returns the long shape shared with the other wrappers:
-        ``date``, the key's dimensions, ``value`` and ``unit`` (``UNIT`` with
+        ``date``, the key's dimensions, ``value`` and ``unit`` (``UNIT``, or
+        ``UNIT_MEASURE`` in the dataflows that have that instead, with
         ``UNIT_MULT`` folded in: ``EUR millions``).
 
         A query that matches nothing returns an empty frame. Both period

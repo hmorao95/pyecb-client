@@ -197,6 +197,7 @@ def test_main_columns() -> None:
             "date",
             "obs_value",
             "unit",
+            "unit_measure",
             "title_compl",
         ]
     )
@@ -205,6 +206,7 @@ def test_main_columns() -> None:
         "time_period",
         "obs_value",
         "unit",
+        "unit_measure",
     ]
 
 

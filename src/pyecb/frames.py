@@ -135,10 +135,11 @@ def _cell(value: object) -> str:
 
 def _unit_label(unit: object, mult: object) -> object:
     """
-    This function combines ``UNIT`` and ``UNIT_MULT`` into the tidy ``unit``.
+    This function combines a unit code and ``UNIT_MULT`` into the tidy ``unit``.
 
     Args:
-        unit (object): The ``UNIT`` code (``EUR``, ``PCPA``) or NaN.
+        unit (object): The ``UNIT`` (or ``UNIT_MEASURE``) code (``EUR``,
+            ``PCPA``) or NaN.
         mult (object): The ``UNIT_MULT`` power of ten (``6``) or NaN.
 
     Returns:
@@ -152,6 +153,30 @@ def _unit_label(unit: object, mult: object) -> object:
         return code
     word = _MULTIPLIERS.get(power, f"x 10^{power}")
     return f"{code} {word}"
+
+
+def _units(frame: pd.DataFrame) -> list[object]:
+    """
+    This function returns the tidy ``unit`` of each row of a long frame.
+
+    Most dataflows name the unit in the attribute ``UNIT``. The balance of
+    payments (``BPS``), national accounts (``MNA``) and others have the
+    dimension ``UNIT_MEASURE`` instead. As part of the key it also comes with
+    answers without attributes, which leave out the multiplier; it is then not
+    used, because ``EUR`` alone would hide that the values are in millions.
+
+    Args:
+        frame (pd.DataFrame): A long frame.
+
+    Returns:
+        list[object]: One label per row (see :func:`_unit_label`).
+    """
+    blank = pd.Series(pd.NA, index=frame.index, dtype="string")
+    mult = frame.get("unit_mult", blank)
+    codes = frame.get("unit", blank)
+    if "unit_mult" in frame.columns and "unit_measure" in frame.columns:
+        codes = codes.fillna(frame["unit_measure"])
+    return list(starmap(_unit_label, zip(codes, mult, strict=True)))
 
 
 def _deleted(frame: pd.DataFrame) -> pd.DataFrame:
@@ -190,7 +215,8 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     This function reshapes a long frame to the tidy shape.
 
     Columns ``date``, the key's dimensions (lower case), ``value`` and
-    ``unit`` (``UNIT`` with ``UNIT_MULT`` folded in, see :func:`_unit_label`).
+    ``unit`` (``UNIT`` or ``UNIT_MEASURE`` with ``UNIT_MULT`` folded in, see
+    :func:`_units`).
     Deleted observations are left out. Rows are sorted by the dimensions,
     then date.
 
@@ -204,22 +230,12 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     frame = _live(frame)
     if frame.empty:
         return empty_tidy(dims)
-    mult = (
-        frame["unit_mult"]
-        if "unit_mult" in frame.columns
-        else pd.Series(pd.NA, index=frame.index)
-    )
-    units = (
-        list(starmap(_unit_label, zip(frame["unit"], mult, strict=True)))
-        if "unit" in frame.columns
-        else [pd.NA] * len(frame)
-    )
     long = pd.DataFrame(
         {
             _DATE: frame[_DATE].to_numpy(),
             **{d: frame[d].to_numpy() for d in dims},
             "value": frame[_VALUE].to_numpy(),
-            "unit": units,
+            "unit": _units(frame),
         }
     )
     return tidy_frame(long, dims)
