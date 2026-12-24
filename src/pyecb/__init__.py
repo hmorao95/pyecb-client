@@ -40,7 +40,7 @@ from pyecb.keys import (
 from pyecb.periods import parse_period  # For re-exporting the period label parser
 
 #: The package version (also in pyproject.toml and CITATION.cff).
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 __all__ = [
     "BASE_URL",
