@@ -8,6 +8,7 @@ Labels are ``2024``, ``2024-S1``, ``2024-Q3``, ``2024-07``, ``2024-W27`` and
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For dates, file times and the updatedAfter timestamp
+import numbers  # For telling a bare number from a date
 import re  # For the period label patterns
 
 # Structure messages are XML only; see _xml for why the standard library is safe here.
@@ -27,6 +28,10 @@ _QUARTER = re.compile(r"^(\d{4})-Q([1-4])$")
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 _WEEK = re.compile(r"^(\d{4})-W(\d{2})$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# A day, a month and a year in figures, the year last: 01/11/2026, 1.11.2026,
+# 01-11-26.
+_YEAR_LAST = re.compile(r"^\s*(\d{1,2})[/.\- ](\d{1,2})[/.\- ](\d{4}|\d{2})(?!\d)")
 
 # Each label pattern with the first day of its period.
 _PERIODS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], dt.date]], ...] = (
@@ -149,27 +154,58 @@ def _bound(value: str | dt.date | None, name: str) -> str | None:
     return label
 
 
+def _unclear_day(text: str) -> bool:
+    """
+    This function tells whether a day in figures can be read two ways.
+
+    pandas reads the month first when it can and the day first when it
+    cannot, so ``01/11/2026`` is 11 January to it and ``30/11/2026`` is 30
+    November.
+
+    Args:
+        text (str): The day as given.
+
+    Returns:
+        bool: True when day and month could change places, or the year has two
+        digits.
+    """
+    match = _YEAR_LAST.match(text)
+    if match is None:
+        return False
+    figures = {int(match[1]), int(match[2])}
+    both_months = len(figures) > 1 and max(figures) <= 12  # ruff: ignore[magic-value-comparison] - months of a year
+    return both_months or len(match[3]) == 2  # ruff: ignore[magic-value-comparison] - a year without its century
+
+
 def _timestamp(value: str | dt.date) -> str:
     """
     This function formats an ``updated_after`` argument as an ISO 8601 timestamp with offset.
 
     Args:
-        value (str | dt.date): A timestamp, a date or text pandas parses; a
-            naive value is taken as UTC.
+        value (str | dt.date): A timestamp, a date, a period label (its first
+            day; a year may be a number) or text pandas parses; a naive value
+            is taken as UTC.
 
     Returns:
         str: Such as ``2026-11-02T00:00:00+00:00``.
 
     Raises:
-        ValueError: If the value cannot be parsed.
+        ValueError: If the value cannot be parsed, is a number other than a
+            year, or is a day that can be read two ways (``01/11/2026``).
     """
-    try:
-        stamp = pd.Timestamp(value)
-    except (TypeError, ValueError) as exc:
-        msg = f"updated_after={value!r} is not a timestamp."
-        raise ValueError(msg) from exc
+    msg = (
+        f"updated_after={value!r} is not a timestamp; write it year first, such "
+        "as 2026-11-01 or 2026-11-01T12:00."
+    )
+    stamp = _period_start(value)
+    if stamp is None:
+        if isinstance(value, numbers.Number) or _unclear_day(str(value)):
+            raise ValueError(msg)
+        try:
+            stamp = pd.Timestamp(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(msg) from exc
     if pd.isna(stamp):
-        msg = f"updated_after={value!r} is not a timestamp."
         raise ValueError(msg)
     if stamp.tzinfo is None:
         stamp = stamp.tz_localize("UTC")

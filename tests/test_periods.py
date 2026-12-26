@@ -3,8 +3,12 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For dates, datetimes and time zones
-from typing import TYPE_CHECKING  # For imports needed only by the type checker
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For values of other types
+)
 
+import numpy as np  # For numpy years and days
 import pandas as pd  # For the expected timestamps
 import pytest  # For parametrize and raises
 
@@ -42,6 +46,45 @@ def test_parse_period_rejects(label: str) -> None:
     """This function checks that labels the ECB does not write are rejected."""
     with pytest.raises(ValueError, match="Cannot parse period"):
         parse_period(label)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (2025, "2025-01-01"),
+        (np.int64(2025), "2025-01-01"),
+        ("2025", "2025-01-01"),
+        ("2026-Q3", "2026-07-01"),
+        ("2026-W43", "2026-10-19"),
+        ("20261101", "2026-11-01"),
+        ("30/11/2026", "2026-11-30"),
+        ("11.11.2026", "2026-11-11"),
+        ("11/2026", "2026-11-01"),
+        (np.datetime64("2026-11-01"), "2026-11-01"),
+    ],
+)
+def test_timestamp_spellings(value: Any, expected: str) -> None:
+    """This function checks that a year as a number and the ECB's labels are read as such."""
+    assert periods._timestamp(value) == f"{expected}T00:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "01/11/2026",
+        "01.11.2026 12:00",
+        "01-11-2026",
+        "1-11-26",
+        "30/11/26",
+        5,
+        2025.5,
+        True,
+    ],
+)
+def test_timestamp_refuses_unclear_values(value: Any) -> None:
+    """This function checks that a day that can be read two ways, or a bare number, is refused."""
+    with pytest.raises(ValueError, match=r"is not a timestamp; .*2026-11-01"):
+        periods._timestamp(value)
 
 
 def test_bounds_and_timestamps() -> None:
