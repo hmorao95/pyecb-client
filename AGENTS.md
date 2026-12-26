@@ -261,7 +261,9 @@ Checked live in November 2026 with small, sequential requests.
 - A file without rows (an empty export: a line break, or a tidy header) counts
   as no file, and a first run ignores `updated_after`.
 - Files of 0.4.0 have the level's unit on growth rates; `_without_growth_units`
-  clears it in every stored row, so that no series has two units.
+  clears it in every stored row, so that no series has two units. Where the
+  dataflow has the attribute `UNIT`, a stored unit can be the ECB's own, so only
+  the series in the answer are corrected.
 - `updatedAfter` runs only when the caller passes `updated_after`. Only that
   path sees `Delete` actions, so only it removes rows; a plain re-fetch has
   no `ACTION` column.

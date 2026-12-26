@@ -941,7 +941,7 @@ class EcbClient(BaseClient):
                 return fresh
             path.unlink(missing_ok=True)  # an empty export, whatever its header
         elif tidy and not fresh.empty:
-            fresh = _without_growth_units(path, fresh)
+            fresh = _without_growth_units(path, fresh, named="unit" in live.columns)
         return _apply_update(path, fresh, gone, tidy=tidy)
 
     def _completed(

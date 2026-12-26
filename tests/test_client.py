@@ -513,14 +513,26 @@ def test_update_csv_clears_the_units_of_stored_growth_rates(
 def test_update_csv_keeps_a_unit_the_ecb_names(
     client: EcbClient, fake: FakeEcb, tmp_path: Path
 ) -> None:
-    """This function checks that a growth rate keeps the unit of its own attribute UNIT."""
+    """This function checks that a growth rate keeps the unit of its own attribute UNIT, fetched again or not."""
     path = tmp_path / "pay.csv"
     head = "KEY,FREQ,UNIT_MEASURE,TRANSFORMATION,TIME_PERIOD,OBS_VALUE,UNIT,UNIT_MULT"
     values = {"2015-Q1": 1.0, "2025-Q4": 2.0}
-    fake.tables["PAY"] = [head, *_rows("PAY.Q.EUR.GY", values, "EUR,0")]
-    client.update_csv(path, "PAY", "Q.EUR.GY", tidy=True)
-    assert client.update_csv(path, "PAY", "Q.EUR.GY", tidy=True).empty
-    assert pd.read_csv(path)["unit"].tolist() == ["EUR", "EUR"]
+    fake.tables["PAY"] = [
+        head,
+        *_rows("PAY.Q.EUR.F4", values, ",0"),  # the attribute is empty
+        *_rows("PAY.Q.EUR.G1", {"2015-Q1": 3.0}, "EUR,0"),
+        *_rows("PAY.Q.EUR.GY", values, "EUR,0"),
+    ]
+    client.update_csv(path, "PAY", "Q.EUR.", tidy=True)
+    for start in (None, "2025"):
+        assert client.update_csv(path, "PAY", "Q.EUR.", tidy=True, start=start).empty
+    # Version 0.4.0 used UNIT_MEASURE where the attribute was empty.
+    stored = pd.read_csv(path).assign(unit="EUR")
+    stored.to_csv(path, index=False)
+    delta = client.update_csv(path, "PAY", "Q.EUR.", tidy=True, start="2025")
+    assert delta["transformation"].tolist() == ["F4", "F4"]
+    units = pd.read_csv(path)["unit"].fillna("").tolist()
+    assert units == ["", "", "EUR", "EUR", "EUR"]
 
 
 def _with_delete(text: str) -> str:

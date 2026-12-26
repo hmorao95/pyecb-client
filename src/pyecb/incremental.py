@@ -209,7 +209,9 @@ def _series_key(series: Sequence[str], asked: str) -> str:
     )
 
 
-def _without_growth_units(path: Path, fresh: pd.DataFrame) -> pd.DataFrame:
+def _without_growth_units(
+    path: Path, fresh: pd.DataFrame, *, named: bool
+) -> pd.DataFrame:
     """
     This function adds the stored growth rates that have the unit of the level, without it.
 
@@ -219,11 +221,12 @@ def _without_growth_units(path: Path, fresh: pd.DataFrame) -> pd.DataFrame:
     Args:
         path (Path): The stored CSV.
         fresh (pd.DataFrame): The fetched tidy rows (not empty).
+        named (bool): Whether the dataflow has the attribute ``UNIT``. A stored
+            unit can then be the ECB's own, so only the series that come
+            without one in ``fresh`` are corrected.
 
     Returns:
-        pd.DataFrame: ``fresh``, with the corrected rows it does not hold. A
-        series whose unit the ECB names (the attribute ``UNIT``) is left as it
-        is.
+        pd.DataFrame: ``fresh``, with the corrected rows it does not hold.
     """
     if not {"transformation", "unit_measure"} <= set(fresh.columns):
         return fresh
@@ -232,11 +235,12 @@ def _without_growth_units(path: Path, fresh: pd.DataFrame) -> pd.DataFrame:
         return fresh
     keys, _ = _key_value(fresh, tidy=True)
     dims = [c for c in keys if c != _DATE]
-    named = fresh.loc[_growth(fresh) & fresh["unit"].notna(), dims]
-    kept = set(map(tuple, named.drop_duplicates().to_numpy()))
     unit = prior["unit"].astype("string").fillna("").str.split(" ").str[0]
     wrong = prior[_growth(prior) & unit.eq(prior["unit_measure"]).fillna(value=False)]
-    wrong = wrong[[tuple(codes) not in kept for codes in wrong[dims].to_numpy()]]
+    if named:
+        bare = fresh.loc[fresh["unit"].isna(), dims].drop_duplicates()
+        known = set(map(tuple, bare.to_numpy()))
+        wrong = wrong[[tuple(codes) in known for codes in wrong[dims].to_numpy()]]
     if wrong.empty:
         return fresh
     right = wrong.assign(date=_dates(wrong), unit=None)
