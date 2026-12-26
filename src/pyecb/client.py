@@ -94,6 +94,7 @@ from pyecb.incremental import (
     _numeric,  # For the value columns read as numbers
     _series_key,  # For asking for several series at once
     _stored_rows,  # For reading a stored extract
+    _without_growth_units,  # For stored growth rates with a wrong unit
 )
 from pyecb.keys import (
     _AGENCY,  # For the ECB agency id
@@ -607,7 +608,9 @@ class EcbClient(BaseClient):
         ``tidy=True`` returns the long shape shared with the other wrappers:
         ``date``, the key's dimensions, ``value`` and ``unit`` (``UNIT``, or
         ``UNIT_MEASURE`` in the dataflows that have that instead, with
-        ``UNIT_MULT`` folded in: ``EUR millions``).
+        ``UNIT_MULT`` folded in: ``EUR millions``). Growth rates and
+        contributions to growth in the latter have no ``unit``: the code there
+        is that of the level.
 
         A query that matches nothing returns an empty frame. Both period
         bounds are inclusive and take the ECB's labels for the series'
@@ -887,6 +890,9 @@ class EcbClient(BaseClient):
         observations the ECB reports as deleted; a plain re-fetch cannot see
         deletions. On the first run it has no effect.
 
+        In a tidy file of version 0.4.0, growth rates have the unit of the
+        level they are computed from (``EUR tens``); the next run clears it in
+        every stored row.
 
         Args:
             path (str | Path): CSV to create or update in place.
@@ -933,6 +939,8 @@ class EcbClient(BaseClient):
                 _log.info("Nothing to write to %s", path)
                 return fresh
             path.unlink(missing_ok=True)  # an empty export, whatever its header
+        elif tidy and not fresh.empty:
+            fresh = _without_growth_units(path, fresh)
         return _apply_update(path, fresh, gone, tidy=tidy)
 
     def _completed(

@@ -42,6 +42,10 @@ _MULTIPLIERS = {
     "-3": "thousandths",
 }
 
+# The codes of the dimension TRANSFORMATION whose values are growth rates or
+# contributions to growth: every code that begins with F or G, and two more.
+_GROWTH = r"(?:[FG].*|ACR|C4G)$"
+
 
 # --------------------------------------------------------------------------- #
 # Frames
@@ -155,6 +159,23 @@ def _unit_label(unit: object, mult: object) -> object:
     return f"{code} {word}"
 
 
+def _growth(frame: pd.DataFrame) -> pd.Series:
+    """
+    This function marks the growth rates and contributions to growth of a frame.
+
+    Args:
+        frame (pd.DataFrame): A long or tidy frame, fetched or stored.
+
+    Returns:
+        pd.Series: True where the dimension ``TRANSFORMATION`` says so; False
+        throughout in a dataflow without it.
+    """
+    if "transformation" not in frame.columns:
+        return pd.Series(data=False, index=frame.index)
+    codes = frame["transformation"].astype("string").fillna("")
+    return codes.str.match(_GROWTH).astype(bool)
+
+
 def _units(frame: pd.DataFrame) -> list[object]:
     """
     This function returns the tidy ``unit`` of each row of a long frame.
@@ -164,6 +185,9 @@ def _units(frame: pd.DataFrame) -> list[object]:
     dimension ``UNIT_MEASURE`` instead. As part of the key it also comes with
     answers without attributes, which leave out the multiplier; it is then not
     used, because ``EUR`` alone would hide that the values are in millions.
+    Nor is it used for growth rates and contributions to growth: there it is
+    the unit of the level they are computed from (``EUR`` for the growth of
+    GDP), and the answer does not name theirs.
 
     Args:
         frame (pd.DataFrame): A long frame.
@@ -175,7 +199,7 @@ def _units(frame: pd.DataFrame) -> list[object]:
     mult = frame.get("unit_mult", blank)
     codes = frame.get("unit", blank)
     if "unit_mult" in frame.columns and "unit_measure" in frame.columns:
-        codes = codes.fillna(frame["unit_measure"])
+        codes = codes.fillna(frame["unit_measure"].mask(_growth(frame)))
     return list(starmap(_unit_label, zip(codes, mult, strict=True)))
 
 
@@ -215,8 +239,8 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     This function reshapes a long frame to the tidy shape.
 
     Columns ``date``, the key's dimensions (lower case), ``value`` and
-    ``unit`` (``UNIT`` or ``UNIT_MEASURE`` with ``UNIT_MULT`` folded in, see
-    :func:`_units`).
+    ``unit`` (``UNIT`` or ``UNIT_MEASURE`` with ``UNIT_MULT`` folded in, and
+    missing for growth rates that have only the latter, see :func:`_units`).
     Deleted observations are left out. Rows are sorted by the dimensions,
     then date.
 

@@ -25,6 +25,7 @@ from pyecb.frames import (
     _PERIOD,  # For the period column
     _VALUE,  # For the value column
     _dimension_columns,  # For an extract's dimension columns
+    _growth,  # For the rows whose unit is not that of the level
 )
 
 if TYPE_CHECKING:
@@ -200,6 +201,46 @@ def _series_key(series: Sequence[str], asked: str) -> str:
     return ".".join(
         "+".join(sorted(set(part))) if len(set(part)) <= _MAX_CODES else own
         for part, own in zip(codes, asked.split("."), strict=True)
+    )
+
+
+def _without_growth_units(path: Path, fresh: pd.DataFrame) -> pd.DataFrame:
+    """
+    This function adds the stored growth rates that have the unit of the level, without it.
+
+    Version 0.4.0 gave them that unit (``EUR tens``). Without this, a tidy file
+    would keep it in the rows before the look-back window.
+
+    Args:
+        path (Path): The stored CSV.
+        fresh (pd.DataFrame): The fetched tidy rows (not empty).
+
+    Returns:
+        pd.DataFrame: ``fresh``, with the corrected rows it does not hold. A
+        series whose unit the ECB names (the attribute ``UNIT``) is left as it
+        is.
+    """
+    if not {"transformation", "unit_measure"} <= set(fresh.columns):
+        return fresh
+    prior = read_existing(path, fresh, _numeric(_TIDY_VALUES))
+    if set(prior.columns) != set(fresh.columns):  # update_frame refuses the file
+        return fresh
+    keys, _ = _key_value(fresh, tidy=True)
+    dims = [c for c in keys if c != _DATE]
+    named = fresh.loc[_growth(fresh) & fresh["unit"].notna(), dims]
+    kept = set(map(tuple, named.drop_duplicates().to_numpy()))
+    unit = prior["unit"].astype("string").fillna("").str.split(" ").str[0]
+    wrong = prior[_growth(prior) & unit.eq(prior["unit_measure"]).fillna(value=False)]
+    wrong = wrong[[tuple(codes) not in kept for codes in wrong[dims].to_numpy()]]
+    if wrong.empty:
+        return fresh
+    right = wrong.assign(date=_dates(wrong), unit=None)
+    right = right[list(fresh.columns)].astype(fresh.dtypes.to_dict())
+    rows = pd.concat([right, fresh], ignore_index=True)
+    return (
+        rows.drop_duplicates(keys, keep="last")
+        .sort_values(keys, kind="stable")
+        .reset_index(drop=True)
     )
 
 

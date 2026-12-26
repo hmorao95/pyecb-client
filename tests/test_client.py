@@ -451,6 +451,78 @@ def test_update_csv_fills_missing_units(
     assert stored["value"].tolist() == [1.0, 2.0]
 
 
+def _growth(*rows: tuple[str, str, float, str]) -> list[str]:
+    """
+    This function builds made-up national accounts, whose unit is a dimension.
+
+    Args:
+        *rows (tuple[str, str, float, str]): Transformation, period, value and
+            multiplier of each observation.
+
+    Returns:
+        list[str]: The header and the rows of the dataflow.
+    """
+    head = "KEY,FREQ,UNIT_MEASURE,TRANSFORMATION,TIME_PERIOD,OBS_VALUE,OBS_STATUS,UNIT_MULT"
+    lines = [
+        line
+        for code, period, value, mult in rows
+        for line in _rows(f"MNA.Q.EUR.{code}", {period: value}, f"A,{mult}")
+    ]
+    return [head, *lines]
+
+
+def test_tidy_growth_rates_have_no_unit(client: EcbClient, fake: FakeEcb) -> None:
+    """This function checks that growth rates and contributions do not get the unit of the level."""
+    growth = ("ACR", "C4G", "F12", "FO1", "G1", "GO1", "GY")
+    levels = ("C4", "CY", "D1", "N", "_Z")
+    fake.tables["MNA"] = _growth(
+        *((code, "2025-Q4", 1.1, "1") for code in growth),
+        *((code, "2025-Q4", 3300.0, "6") for code in levels),
+    )
+    tidy = client.series("MNA", "Q.EUR.", tidy=True).set_index("transformation")
+    assert tidy.loc[list(growth), "unit"].isna().all()
+    assert set(tidy.loc[list(levels), "unit"]) == {"EUR millions"}
+    assert set(tidy["unit_measure"]) == {"EUR"}
+
+
+def test_update_csv_clears_the_units_of_stored_growth_rates(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a file of 0.4.0 does not keep two units for one growth rate."""
+    path = tmp_path / "gdp.csv"
+    path.write_text(
+        "date,freq,unit_measure,transformation,value,unit\n"
+        "2001-01-01,Q,EUR,G1,0.4,EUR tens\n"  # ended before the window
+        "2015-01-01,Q,EUR,GY,1.25,EUR tens\n2025-10-01,Q,EUR,GY,1.1,EUR tens\n"
+        "2015-01-01,Q,EUR,N,3000.0,EUR millions\n2025-10-01,Q,EUR,N,3300.0,EUR millions\n",
+        encoding="utf-8",
+    )
+    fake.tables["MNA"] = _growth(
+        ("GY", "2015-Q1", 1.25, "1"), ("GY", "2025-Q4", 1.1, "1"),
+        ("N", "2015-Q1", 3000.0, "6"), ("N", "2025-Q4", 3300.0, "6"),
+    )  # fmt: skip
+    delta = client.update_csv(path, "MNA", "Q.EUR.", tidy=True, start="2025")
+    assert delta["transformation"].tolist() == ["G1", "GY", "GY"]
+    assert delta["unit"].isna().all()
+    stored = pd.read_csv(path)
+    assert stored["unit"].isna().tolist() == [True, True, True, False, False]
+    assert stored["value"].tolist() == [0.4, 1.25, 1.1, 3000.0, 3300.0]
+    assert client.update_csv(path, "MNA", "Q.EUR.", tidy=True).empty
+
+
+def test_update_csv_keeps_a_unit_the_ecb_names(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a growth rate keeps the unit of its own attribute UNIT."""
+    path = tmp_path / "pay.csv"
+    head = "KEY,FREQ,UNIT_MEASURE,TRANSFORMATION,TIME_PERIOD,OBS_VALUE,UNIT,UNIT_MULT"
+    values = {"2015-Q1": 1.0, "2025-Q4": 2.0}
+    fake.tables["PAY"] = [head, *_rows("PAY.Q.EUR.GY", values, "EUR,0")]
+    client.update_csv(path, "PAY", "Q.EUR.GY", tidy=True)
+    assert client.update_csv(path, "PAY", "Q.EUR.GY", tidy=True).empty
+    assert pd.read_csv(path)["unit"].tolist() == ["EUR", "EUR"]
+
+
 def _with_delete(text: str) -> str:
     """This function marks the first observation of an updatedAfter answer as deleted."""
     lines = text.splitlines()
