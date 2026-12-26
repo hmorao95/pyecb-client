@@ -343,7 +343,8 @@ class _Cli:
             end (str | None): Inclusive last period.
             dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
             updated_after (str | None): Fetch only the changes after this
-                timestamp (deletions included) instead of the look-back window.
+                timestamp (deletions included) instead of the look-back window;
+                without effect on the first run.
             lookback_days (int): Days re-fetched before the earliest of the
                 series' last stored dates.
             tidy (bool): Keep the CSV in the tidy long shape.
