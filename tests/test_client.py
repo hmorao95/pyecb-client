@@ -37,6 +37,7 @@ from pyecb import (
     RateLimitError,  # For the rate-limit error
     frames,  # For the frame helpers
     incremental,  # For the incremental module
+    structure,  # For a made-up dataflow of three dimensions
 )
 from pyecb import (
     client as client_module,  # For the client module whose writer is patched
@@ -48,11 +49,15 @@ from tests.fakes import (
     FakeResponse,  # For canned responses
     FakeSession,  # For a session answering from a queue
     _load,  # For loading fixtures as text
+    _rows,  # For made-up series
     _session_client,  # For a client on a fake session
 )
 
 if TYPE_CHECKING:
     pass
+
+# The header of a made-up dataflow with a series per area.
+_AREAS = "KEY,FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE,OBS_STATUS"
 
 
 def test_client_build_key(client: EcbClient, fake: FakeEcb) -> None:
@@ -187,6 +192,25 @@ def test_series_dict_and_missing_key(client: EcbClient, fake: FakeEcb) -> None:
     assert [p for p, _ in fake.data_calls()[-2:]] == ["data/EXR/....", "data/EXR/...."]
 
 
+@pytest.mark.parametrize("key", [None, "  ", {}, ".."])
+def test_every_series_of_three_dimensions(
+    client: EcbClient, fake: FakeEcb, key: Any
+) -> None:
+    """This function checks that a key of two dots, a step to the parent folder in an address, is left out."""
+    dims = tuple(structure._Component(d, i, None) for i, d in enumerate("ABC", start=1))
+    client._structures["EST", False] = structure._Structure(
+        "EST", "", "", dims, (), {}, {}
+    )
+    fake.tables["EST"] = [
+        "KEY,A,B,C,TIME_PERIOD,OBS_VALUE,OBS_STATUS",
+        *_rows("EST.B.X.WT", {"2026-12-23": 2.5}),
+        *_rows("EST.B.Y.WT", {"2026-12-23": 2.6}),
+    ]
+    assert client.series("EST", key)["b"].tolist() == ["X", "Y"]
+    assert client.series("EST", "B..")["b"].tolist() == ["X", "Y"]
+    assert [p for p, _ in fake.data_calls()] == ["data/EST", "data/EST/B.."]
+
+
 @pytest.mark.parametrize(
     ("path", "labels", "dates"),
     [
@@ -227,10 +251,42 @@ def test_series_no_match_is_empty(client: EcbClient) -> None:
     assert list(wide.columns) == ["date"]
 
 
-def test_future_start_skips_the_request(client: EcbClient, fake: FakeEcb) -> None:
-    """This function checks that the service rejects a start in the future; nothing is asked."""
-    assert client.series("EXR", "D.USD.EUR.SP00.A", start="2999").empty
-    assert fake.data_calls() == []
+def _forecasts(edition: int, ahead: int = 2) -> list[str]:
+    """
+    This function builds a made-up annual dataflow with forecasts, every year new in each edition.
+
+    Args:
+        edition (int): Its number, the value of every year.
+        ahead (int): Years after the current one.
+
+    Returns:
+        list[str]: The header and the rows of the dataflow.
+    """
+    last = pd.Timestamp.now().year + ahead
+    values = {str(y): float(edition) for y in range(last - 12, last + 1)}
+    return [_AREAS, *_rows("AME.A.DEU", values)]
+
+
+def test_future_start_returns_forecasts(client: EcbClient, fake: FakeEcb) -> None:
+    """This function checks that a start in the future is asked for: some dataflows hold forecasts."""
+    fake.tables["AME"] = _forecasts(1)
+    ahead = str(pd.Timestamp.now().year + 1)
+    frame = client.series("AME", "A.DEU", start=ahead)
+    assert frame["time_period"].tolist() == [ahead, str(int(ahead) + 1)]
+    assert fake.data_calls()[-1][1]["startPeriod"] == ahead
+
+
+def test_future_start_rejected_is_empty() -> None:
+    """This function checks that a 400 is no observations for a start in the future, and an error for another."""
+    page = "<html><title>European Central Bank</title>blocked</html>"
+    ecb = _session_client(FakeSession(*(FakeResponse(400, None, page),) * 4))
+    key = "D.USD.EUR.SP00.A"
+    assert ecb.series("EXR", key, start="2999").empty
+    assert list(ecb.series("EXR", key, start="2999", wide=True).columns) == ["date"]
+    tidy = ecb.series("EXR", key, start="2999", tidy=True)
+    assert list(tidy.columns) == ["date", "value", "unit"]
+    with pytest.raises(RuntimeError, match=r"HTTP 400\).*number of dimensions"):
+        ecb.series("EXR", key, start="2024")
 
 
 def test_series_argument_errors(client: EcbClient) -> None:

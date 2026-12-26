@@ -153,6 +153,10 @@ _NO_SERIES = "No Series was returned"
 _log = package_logger(_PACKAGE)
 
 
+class _RejectedQueryError(RuntimeError):
+    """This class is the error for a query that the service rejects with HTTP 400."""
+
+
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
@@ -245,6 +249,7 @@ class EcbClient(BaseClient):
             label (str): The path, for the message.
 
         Raises:
+            _RejectedQueryError: If the service answers with HTTP 400.
             RuntimeError: If the service answers with another HTTP error.
         """
         if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
@@ -253,6 +258,8 @@ class EcbClient(BaseClient):
         if resp.status_code == 404 and detail.startswith(_NO_SERIES):  # ruff: ignore[magic-value-comparison] - HTTP 404
             return
         msg = f"ECB API error (HTTP {resp.status_code}) for {label}: {detail}"
+        if resp.status_code == 400:  # ruff: ignore[magic-value-comparison] - HTTP 400
+            raise _RejectedQueryError(msg)
         raise RuntimeError(msg)
 
     def _request(
@@ -484,6 +491,8 @@ class EcbClient(BaseClient):
 
         Raises:
             ValueError: For a bad bound, a start after the end or a bad count.
+            _RejectedQueryError: If the service rejects the query (HTTP 400)
+                and the start is not in the future.
         """
         ref = _flow_ref(flow)
         lo, hi = _bound(start, "start"), _bound(end, "end")
@@ -492,12 +501,9 @@ class EcbClient(BaseClient):
             msg = f"start={start!r} is after end={end!r}."
             raise ValueError(msg)
         text_key = self._key(ref, key)
-        if lo and parse_period(lo) > pd.Timestamp.now().normalize():
-            # The service answers a start in the future with HTTP 400.
-            _log.info(
-                "%s/%s: start %s is in the future; nothing to fetch", ref, text_key, lo
-            )
-            return pd.DataFrame()
+        # "." and ".." (every series of two or three dimensions) are steps to
+        # another folder in an address; without a key the service sends them all.
+        path = f"data/{ref}" if text_key in {".", ".."} else f"data/{ref}/{text_key}"
         params = [("format", "csvdata")]
         for name, value in (
             ("startPeriod", lo),
@@ -512,7 +518,18 @@ class EcbClient(BaseClient):
         ):
             if value is not None:
                 params.append((name, value))
-        text = self._request(f"data/{ref}/{text_key}", params, missing_ok=True)
+        try:
+            text = self._request(path, params, missing_ok=True)
+        except _RejectedQueryError:
+            if lo is None or parse_period(lo) <= pd.Timestamp.now().normalize():
+                raise
+            # So does the service answer a start in the future in a dataflow
+            # without forecasts.
+            _log.info(
+                "%s: rejected; read as no observations, as start %s is in the future",
+                path, lo,
+            )  # fmt: skip
+            return pd.DataFrame()
         frame = _read_csv(text) if detail == "nodata" else _typed(text)
         _log.info(
             "%s/%s: fetched %d rows", ref, text_key or "(all)", len(frame)
