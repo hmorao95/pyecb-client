@@ -242,8 +242,10 @@ returns a `polars.DataFrame` in any shape.
   window yourself, or a larger `lookback_days` for older revisions.
 - A file that holds forecasts (`AME`, for example) is re-read from its first
   stored date, whatever `lookback_days` is: a new edition can revise the
-  forecasts and the years before them. Forecasts are dates later than today. An
-  explicit `start` still wins, and then the years before it stay as they are.
+  forecasts and the years before them. That is one request, as large as the
+  first. Forecasts are dates later than today, so a value for the running year
+  alone is not one. An explicit `start` still wins, and then the years before
+  it stay as they are.
 - A series that is new in the answer (a country the ECB added, a code added to
   the key) is read from the file's first stored date, in a second request. If you
   chose `start` yourself, it is kept and a warning in the log names the series
