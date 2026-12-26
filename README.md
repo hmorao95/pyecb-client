@@ -235,10 +235,11 @@ returns a `polars.DataFrame` in any shape.
   no file.
 - Later runs re-fetch a look-back window. It starts `lookback_days` (730 by
   default) before the earliest of the series' last stored dates, so a series
-  that lags the others is re-read too. Two years covers the revisions the ECB
-  makes to monthly and quarterly data (HICP, MFI rates, balance of payments);
-  for a daily series it is about 500 rows per series. Pass `start` to choose
-  the window yourself, or a larger `lookback_days` for older revisions.
+  that lags the others is re-read too. Every 365 days are one calendar year, so
+  730 days are two whole years. Two years covers the revisions the ECB makes
+  to monthly and quarterly data (HICP, MFI rates, balance of payments); for a
+  daily series it is about 500 rows per series. Pass `start` to choose the
+  window yourself, or a larger `lookback_days` for older revisions.
 - A file that holds forecasts (`AME`, for example) is re-read from its first
   stored date, whatever `lookback_days` is: a new edition can revise the
   forecasts and the years before them. Forecasts are dates later than today. An

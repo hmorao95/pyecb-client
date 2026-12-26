@@ -902,7 +902,8 @@ class EcbClient(BaseClient):
                 this time, deletions included, instead of the look-back window
                 (not on the first run).
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates (not for a file with forecasts).
+                series' last stored dates (not for a file with forecasts);
+                every 365 days are one calendar year.
             **kwargs (Any): Further :meth:`series` arguments (``start``,
                 ``end``, ``tidy``, ...); not ``wide``.
 

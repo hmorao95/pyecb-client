@@ -1089,6 +1089,24 @@ def test_update_csv_new_series_unanswered(
     assert "start='2000-01-01'" in caplog.text
 
 
+def test_update_csv_lookback_across_a_leap_day(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that two years back from an annual value is a year, not the day after its start."""
+    path = tmp_path / "gdp.csv"
+    fake.tables["MNA"] = [
+        _AREAS,
+        *_rows("MNA.A.DE", {str(y): 1.0 for y in range(2015, 2026)}),
+    ]
+    client.update_csv(path, "MNA", "A.DE")
+    fake.tables["MNA"] = [
+        _AREAS,
+        *_rows("MNA.A.DE", {str(y): 2.0 for y in range(2015, 2026)}),
+    ]
+    delta = client.update_csv(path, "MNA", "A.DE")
+    assert delta["time_period"].tolist() == ["2023", "2024", "2025"]
+
+
 @pytest.mark.parametrize("tidy", [False, True])
 @pytest.mark.parametrize("days", [730, 0])
 def test_update_csv_reads_forecasts_from_the_files_start(

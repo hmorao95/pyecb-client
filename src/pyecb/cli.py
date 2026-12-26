@@ -346,7 +346,7 @@ class _Cli:
                 timestamp (deletions included) instead of the look-back window;
                 without effect on the first run.
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
+                series' last stored dates; every 365 are one calendar year.
             tidy (bool): Keep the CSV in the tidy long shape.
 
         Returns:

@@ -30,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   **Files to fetch again:** none by hand. The next `update_csv` without `start`
   reads an `AME` file in full. A file always updated with a `start` of your own
   needs one run with the file's first date as `start`.
+- The look-back of `update_csv` goes back by calendar years: every 365 days are
+  one. Since 0.1.0 it started one day late when it crossed a 29 February, and
+  the ECB leaves out a period that starts before the day asked for. For annual
+  data that end in 2025 the request started on 2 January 2023, and the year 2023
+  was not read again; for quarterly and monthly data it was the oldest quarter or
+  month of the two years.
+
+  **Files to repair:** the next `update_csv` reads the year 2023 again in an
+  annual file that still ends in 2025. In other files updated across a 29
+  February one period can lack a revision: run `update_csv` once with an earlier
+  `start`, such as `start="2022"`.
 - `update_csv` with `updated_after` writes the full extract when the file does
   not exist yet, as documented. Since 0.1.0 it wrote only the changes after that
   time, and later runs added no more than two years.

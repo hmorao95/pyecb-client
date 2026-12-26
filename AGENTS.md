@@ -236,14 +236,18 @@ Checked live in November 2026 with small, sequential requests.
   columns. It is not exposed.
 - A day bound works at every frequency, but a period that starts before it
   is left out: `startPeriod=2026-08-15` on a monthly series starts at
-  2026-09, and `2025-11-20` on a quarterly one at 2026-Q1.
+  2026-09, and `2025-11-20` on a quarterly one at 2026-Q1. One day is enough:
+  `startPeriod=2023-01-02` on an annual series started at 2024 (live,
+  2026-12-26).
 
 ### Incremental updates
 
 - `update_csv` re-fetches by default from `lookback_days` (730) before the
-  earliest of the series' last stored dates. The margin absorbs the excluded
-  partial period above. Two years covers the ECB's usual revisions of monthly
-  and quarterly data, and costs about 500 rows per daily series.
+  earliest of the series' last stored dates. Every 365 days go back one
+  calendar year, so that the start is the first day of a period also across a
+  29 February (see the day bound above). Two years covers the ECB's usual
+  revisions of monthly and quarterly data, and costs about 500 rows per daily
+  series.
 - It never uses the file's modification time. A copy, restore, checkout,
   sync or hand edit resets that time and would hide revisions.
 - A file with dates later than today holds forecasts (`AME` reaches two years
