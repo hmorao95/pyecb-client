@@ -122,6 +122,15 @@ def test_dims_parsing() -> None:
         cli_module._dims("FREQ")
 
 
+@pytest.mark.parametrize(
+    "dims", ["CURRENCY=USD;CURRENCY=JPY", "FREQ=D, currency=USD, CURRENCY =JPY"]
+)
+def test_dims_named_twice(dims: str) -> None:
+    """This function checks that a dimension named twice is refused, not cut to its last code."""
+    with pytest.raises(ValueError, match=r"names CURRENCY twice.*CURRENCY=USD\+JPY"):
+        cli_module._dims(dims)
+
+
 def test_main_turns_errors_into_exit_code(
     cli: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
