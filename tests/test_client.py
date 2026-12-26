@@ -11,6 +11,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 import builtins  # For faking a missing polars import
 import datetime as dt  # For date arguments
 import json  # For reading JSON output and error bodies
+import logging  # For the level of captured log lines
 from pathlib import Path  # For output file paths
 from typing import (
     TYPE_CHECKING,  # For type-only imports
@@ -37,6 +38,7 @@ from pyecb import (
     RateLimitError,  # For the rate-limit error
     frames,  # For the frame helpers
     incremental,  # For the incremental module
+    structure,  # For a made-up dataflow of three dimensions
 )
 from pyecb import (
     client as client_module,  # For the client module whose writer is patched
@@ -48,11 +50,15 @@ from tests.fakes import (
     FakeResponse,  # For canned responses
     FakeSession,  # For a session answering from a queue
     _load,  # For loading fixtures as text
+    _rows,  # For made-up series
     _session_client,  # For a client on a fake session
 )
 
 if TYPE_CHECKING:
     pass
+
+# The header of a made-up dataflow with a series per area.
+_AREAS = "KEY,FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE,OBS_STATUS"
 
 
 def test_client_build_key(client: EcbClient, fake: FakeEcb) -> None:
@@ -187,6 +193,25 @@ def test_series_dict_and_missing_key(client: EcbClient, fake: FakeEcb) -> None:
     assert [p for p, _ in fake.data_calls()[-2:]] == ["data/EXR/....", "data/EXR/...."]
 
 
+@pytest.mark.parametrize("key", [None, "  ", {}, ".."])
+def test_every_series_of_three_dimensions(
+    client: EcbClient, fake: FakeEcb, key: Any
+) -> None:
+    """This function checks that a key of two dots, a step to the parent folder in an address, is left out."""
+    dims = tuple(structure._Component(d, i, None) for i, d in enumerate("ABC", start=1))
+    client._structures["EST", False] = structure._Structure(
+        "EST", "", "", dims, (), {}, {}
+    )
+    fake.tables["EST"] = [
+        "KEY,A,B,C,TIME_PERIOD,OBS_VALUE,OBS_STATUS",
+        *_rows("EST.B.X.WT", {"2026-12-23": 2.5}),
+        *_rows("EST.B.Y.WT", {"2026-12-23": 2.6}),
+    ]
+    assert client.series("EST", key)["b"].tolist() == ["X", "Y"]
+    assert client.series("EST", "B..")["b"].tolist() == ["X", "Y"]
+    assert [p for p, _ in fake.data_calls()] == ["data/EST", "data/EST/B.."]
+
+
 @pytest.mark.parametrize(
     ("path", "labels", "dates"),
     [
@@ -227,10 +252,42 @@ def test_series_no_match_is_empty(client: EcbClient) -> None:
     assert list(wide.columns) == ["date"]
 
 
-def test_future_start_skips_the_request(client: EcbClient, fake: FakeEcb) -> None:
-    """This function checks that the service rejects a start in the future; nothing is asked."""
-    assert client.series("EXR", "D.USD.EUR.SP00.A", start="2999").empty
-    assert fake.data_calls() == []
+def _forecasts(edition: int, ahead: int = 2) -> list[str]:
+    """
+    This function builds a made-up annual dataflow with forecasts, every year new in each edition.
+
+    Args:
+        edition (int): Its number, the value of every year.
+        ahead (int): Years after the current one.
+
+    Returns:
+        list[str]: The header and the rows of the dataflow.
+    """
+    last = pd.Timestamp.now().year + ahead
+    values = {str(y): float(edition) for y in range(last - 12, last + 1)}
+    return [_AREAS, *_rows("AME.A.DEU", values)]
+
+
+def test_future_start_returns_forecasts(client: EcbClient, fake: FakeEcb) -> None:
+    """This function checks that a start in the future is asked for: some dataflows hold forecasts."""
+    fake.tables["AME"] = _forecasts(1)
+    ahead = str(pd.Timestamp.now().year + 1)
+    frame = client.series("AME", "A.DEU", start=ahead)
+    assert frame["time_period"].tolist() == [ahead, str(int(ahead) + 1)]
+    assert fake.data_calls()[-1][1]["startPeriod"] == ahead
+
+
+def test_future_start_rejected_is_empty() -> None:
+    """This function checks that a 400 is no observations for a start in the future, and an error for another."""
+    page = "<html><title>European Central Bank</title>blocked</html>"
+    ecb = _session_client(FakeSession(*(FakeResponse(400, None, page),) * 4))
+    key = "D.USD.EUR.SP00.A"
+    assert ecb.series("EXR", key, start="2999").empty
+    assert list(ecb.series("EXR", key, start="2999", wide=True).columns) == ["date"]
+    tidy = ecb.series("EXR", key, start="2999", tidy=True)
+    assert list(tidy.columns) == ["date", "value", "unit"]
+    with pytest.raises(RuntimeError, match=r"HTTP 400\).*number of dimensions"):
+        ecb.series("EXR", key, start="2024")
 
 
 def test_series_argument_errors(client: EcbClient) -> None:
@@ -392,6 +449,90 @@ def test_update_csv_fills_missing_units(
     stored = pd.read_csv(path)
     assert stored["unit"].tolist() == ["EUR millions"] * 2
     assert stored["value"].tolist() == [1.0, 2.0]
+
+
+def _growth(*rows: tuple[str, str, float, str]) -> list[str]:
+    """
+    This function builds made-up national accounts, whose unit is a dimension.
+
+    Args:
+        *rows (tuple[str, str, float, str]): Transformation, period, value and
+            multiplier of each observation.
+
+    Returns:
+        list[str]: The header and the rows of the dataflow.
+    """
+    head = "KEY,FREQ,UNIT_MEASURE,TRANSFORMATION,TIME_PERIOD,OBS_VALUE,OBS_STATUS,UNIT_MULT"
+    lines = [
+        line
+        for code, period, value, mult in rows
+        for line in _rows(f"MNA.Q.EUR.{code}", {period: value}, f"A,{mult}")
+    ]
+    return [head, *lines]
+
+
+def test_tidy_growth_rates_have_no_unit(client: EcbClient, fake: FakeEcb) -> None:
+    """This function checks that growth rates and contributions do not get the unit of the level."""
+    growth = ("ACR", "C4G", "F12", "FO1", "G1", "GO1", "GY")
+    levels = ("C4", "CY", "D1", "N", "_Z")
+    fake.tables["MNA"] = _growth(
+        *((code, "2025-Q4", 1.1, "1") for code in growth),
+        *((code, "2025-Q4", 3300.0, "6") for code in levels),
+    )
+    tidy = client.series("MNA", "Q.EUR.", tidy=True).set_index("transformation")
+    assert tidy.loc[list(growth), "unit"].isna().all()
+    assert set(tidy.loc[list(levels), "unit"]) == {"EUR millions"}
+    assert set(tidy["unit_measure"]) == {"EUR"}
+
+
+def test_update_csv_clears_the_units_of_stored_growth_rates(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a file of 0.4.0 does not keep two units for one growth rate."""
+    path = tmp_path / "gdp.csv"
+    path.write_text(
+        "date,freq,unit_measure,transformation,value,unit\n"
+        "2001-01-01,Q,EUR,G1,0.4,EUR tens\n"  # ended before the window
+        "2015-01-01,Q,EUR,GY,1.25,EUR tens\n2025-10-01,Q,EUR,GY,1.1,EUR tens\n"
+        "2015-01-01,Q,EUR,N,3000.0,EUR millions\n2025-10-01,Q,EUR,N,3300.0,EUR millions\n",
+        encoding="utf-8",
+    )
+    fake.tables["MNA"] = _growth(
+        ("GY", "2015-Q1", 1.25, "1"), ("GY", "2025-Q4", 1.1, "1"),
+        ("N", "2015-Q1", 3000.0, "6"), ("N", "2025-Q4", 3300.0, "6"),
+    )  # fmt: skip
+    delta = client.update_csv(path, "MNA", "Q.EUR.", tidy=True, start="2025")
+    assert delta["transformation"].tolist() == ["G1", "GY", "GY"]
+    assert delta["unit"].isna().all()
+    stored = pd.read_csv(path)
+    assert stored["unit"].isna().tolist() == [True, True, True, False, False]
+    assert stored["value"].tolist() == [0.4, 1.25, 1.1, 3000.0, 3300.0]
+    assert client.update_csv(path, "MNA", "Q.EUR.", tidy=True).empty
+
+
+def test_update_csv_keeps_a_unit_the_ecb_names(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a growth rate keeps the unit of its own attribute UNIT, fetched again or not."""
+    path = tmp_path / "pay.csv"
+    head = "KEY,FREQ,UNIT_MEASURE,TRANSFORMATION,TIME_PERIOD,OBS_VALUE,UNIT,UNIT_MULT"
+    values = {"2015-Q1": 1.0, "2025-Q4": 2.0}
+    fake.tables["PAY"] = [
+        head,
+        *_rows("PAY.Q.EUR.F4", values, ",0"),  # the attribute is empty
+        *_rows("PAY.Q.EUR.G1", {"2015-Q1": 3.0}, "EUR,0"),
+        *_rows("PAY.Q.EUR.GY", values, "EUR,0"),
+    ]
+    client.update_csv(path, "PAY", "Q.EUR.", tidy=True)
+    for start in (None, "2025"):
+        assert client.update_csv(path, "PAY", "Q.EUR.", tidy=True, start=start).empty
+    # Version 0.4.0 used UNIT_MEASURE where the attribute was empty.
+    stored = pd.read_csv(path).assign(unit="EUR")
+    stored.to_csv(path, index=False)
+    delta = client.update_csv(path, "PAY", "Q.EUR.", tidy=True, start="2025")
+    assert delta["transformation"].tolist() == ["F4", "F4"]
+    units = pd.read_csv(path)["unit"].fillna("").tolist()
+    assert units == ["", "", "EUR", "EUR", "EUR"]
 
 
 def _with_delete(text: str) -> str:
@@ -804,6 +945,243 @@ def test_update_csv_nothing_changed(
         ).empty
     assert client.update_csv(tmp_path / "none.csv", "EXR", "D.XXX.EUR.SP00.A").empty
     assert not (tmp_path / "none.csv").exists()
+
+
+def _months(first: str, last: str) -> dict[str, float]:
+    """This function gives made-up monthly values from the first to the last month."""
+    return {
+        str(m): 100.0 + i for i, m in enumerate(pd.period_range(first, last, freq="M"))
+    }
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_new_series_from_the_files_start(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that a series new to the file gets its history, not the look-back window alone."""
+    path = tmp_path / "hicp.csv"
+    fake.tables["HICP"] = [
+        _AREAS,
+        *_rows("HICP.M.DE", _months("2000-01", "2026-11")),
+        *_rows("HICP.M.NA", _months("2000-01", "2026-11")),
+    ]
+    client.update_csv(path, "HICP", "M.", tidy=tidy)
+    fake.tables["HICP"] += _rows("HICP.M.BG", _months("1995-01", "2026-11"))
+    delta = client.update_csv(path, "HICP", "M.", tidy=tidy)
+    assert [
+        (p, q["startPeriod"]) for p, q in fake.data_calls()[-2:]
+    ] == [("data/HICP/M.", "2024-11-01"), ("data/HICP/M.BG", "2000-01-01")]  # fmt: skip
+    assert set(delta["ref_area"]) == {"BG"}
+    assert delta["date"].is_monotonic_increasing
+    stored = pd.read_csv(path, keep_default_na=False)
+    assert stored.groupby("ref_area").size().to_dict() == {"BG": 323, "DE": 323, "NA": 323}  # fmt: skip
+    # The next run is one request again, and finds nothing.
+    calls = len(fake.data_calls())
+    assert client.update_csv(path, "HICP", "M.", tidy=tidy).empty
+    assert len(fake.data_calls()) == calls + 1
+
+
+def test_update_csv_new_series_with_updated_after(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a delta does not cut a series that is new to the file either."""
+    path = tmp_path / "hicp.csv"
+    fake.tables["HICP"] = [
+        _AREAS,
+        *_rows("HICP.M.DE", _months("2000-01", "2026-11")),
+        *_rows("HICP.M.BG", _months("2000-01", "2026-11")),
+    ]
+    client.update_csv(path, "HICP", "M.DE")
+    fake.deltas["HICP"] = [
+        _AREAS + ",ACTION",
+        *_rows("HICP.M.DE", {"2026-10": 1.5}, "A,Replace"),
+        *_rows("HICP.M.DE", {"2026-11": 0.0}, "A,Delete"),
+        *_rows("HICP.M.BG", {"2026-11": 422.0}, "A,Replace"),
+    ]
+    client.update_csv(path, "HICP", "M.DE+BG", updated_after="2026-12-01")
+    path_asked, query = fake.data_calls()[-1]
+    assert path_asked == "data/HICP/M.BG"
+    assert query == {"format": "csvdata", "startPeriod": "2000-01-01"}
+    stored = pd.read_csv(path)
+    assert stored.groupby("ref_area").size().to_dict() == {"BG": 323, "DE": 322}
+    assert stored["obs_value"].tolist()[-1:] == [1.5]
+    assert "action" not in stored.columns
+
+
+def test_update_csv_many_new_series(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a long list of new codes is asked for with the caller's own key part."""
+    path = tmp_path / "hicp.csv"
+    values = _months("2020-01", "2026-11")
+    fake.tables["HICP"] = [_AREAS, *_rows("HICP.M.DE", values)]
+    client.update_csv(path, "HICP", "M+A.")
+    for i in range(40):
+        fake.tables["HICP"] += _rows(f"HICP.M.X{i}", values)
+    client.update_csv(path, "HICP", "M+A.")
+    assert fake.data_calls()[-1][0] == "data/HICP/M."
+    assert set(pd.read_csv(path).groupby("ref_area").size()) == {len(values)}
+
+
+@pytest.mark.parametrize("start", ["2024-01", None])
+def test_update_csv_new_series_needs_one_request(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, start: str | None
+) -> None:
+    """This function checks that a caller's start is kept, and that a window over the whole file is enough."""
+    path = tmp_path / "hicp.csv"
+    fake.tables["HICP"] = [_AREAS, *_rows("HICP.M.DE", _months("2025-01", "2026-11"))]
+    client.update_csv(path, "HICP", "M.", start=start)
+    fake.tables["HICP"] += _rows("HICP.M.BG", _months("2025-01", "2026-11"))
+    assert len(client.update_csv(path, "HICP", "M.", start=start)) == 23
+    assert len(fake.data_calls()) == 2
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_other_dataflow_needs_one_request(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that a file of another dataflow is refused without a request for "new" series."""
+    path = tmp_path / "hicp.csv"
+    values = _months("2000-01", "2026-11")
+    fake.tables["HICP"] = [_AREAS, *_rows("HICP.M.DE", values)]
+    fake.tables["ICP"] = [
+        _AREAS.replace("REF_AREA", "AREA"),
+        *_rows("ICP.M.DE", values),
+    ]
+    client.update_csv(path, "HICP", "M.DE", tidy=tidy)
+    before = path.read_bytes()
+    with pytest.raises(SchemaChangeError, match="ref_area"):
+        client.update_csv(path, "ICP", "M.DE", tidy=tidy)
+    assert len(fake.data_calls()) == 2
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_new_series_with_a_later_start(
+    client: EcbClient,
+    fake: FakeEcb,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    tidy: bool,
+) -> None:
+    """This function checks that a start inside the file is kept, with a warning on the series it cuts."""
+    path = tmp_path / "hicp.csv"
+    fake.tables["HICP"] = [_AREAS, *_rows("HICP.M.DE", _months("2000-01", "2026-11"))]
+    client.update_csv(path, "HICP", "M.", tidy=tidy)
+    client.update_csv(path, "HICP", "M.", tidy=tidy, start="2026-Q4")
+    assert not caplog.records
+    fake.tables["HICP"] += _rows("HICP.M.BG", _months("2000-01", "2026-11"))
+    delta = client.update_csv(path, "HICP", "M.", tidy=tidy, start="2026-Q4")
+    assert len(delta) == 2
+    assert len(fake.data_calls()) == 3
+    assert "M.BG. The start you gave" in caplog.text
+    assert "start='2000-01-01'" in caplog.text
+
+
+def test_update_csv_new_series_unanswered(
+    client: EcbClient,
+    fake: FakeEcb,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that a warning names the new series when the ECB sends nothing for them alone."""
+    path = tmp_path / "hicp.csv"
+    fake.tables["HICP"] = [_AREAS, *_rows("HICP.M.DE", _months("2000-01", "2026-11"))]
+    client.update_csv(path, "HICP", "M.")
+    fake.tables["HICP"] += _rows("HICP.M.BG", _months("2000-01", "2026-11"))
+    select = fake._select
+    monkeypatch.setattr(
+        fake, "_select", lambda p, q: "" if p.endswith("M.BG") else select(p, q)
+    )
+    with caplog.at_level(logging.WARNING, logger="pyecb"):
+        assert len(client.update_csv(path, "HICP", "M.")) == 25
+    assert "M.BG" in caplog.text
+    assert "start='2000-01-01'" in caplog.text
+
+
+def test_update_csv_lookback_across_a_leap_day(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that two years back from an annual value is a year, not the day after its start."""
+    path = tmp_path / "gdp.csv"
+    fake.tables["MNA"] = [
+        _AREAS,
+        *_rows("MNA.A.DE", {str(y): 1.0 for y in range(2015, 2026)}),
+    ]
+    client.update_csv(path, "MNA", "A.DE")
+    fake.tables["MNA"] = [
+        _AREAS,
+        *_rows("MNA.A.DE", {str(y): 2.0 for y in range(2015, 2026)}),
+    ]
+    delta = client.update_csv(path, "MNA", "A.DE")
+    assert delta["time_period"].tolist() == ["2023", "2024", "2025"]
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+@pytest.mark.parametrize("days", [730, 0])
+def test_update_csv_reads_forecasts_from_the_files_start(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, days: int, *, tidy: bool
+) -> None:
+    """This function checks that a file with forecasts does not mix two editions."""
+    path = tmp_path / "gdp.csv"
+    fake.tables["AME"] = _forecasts(1)
+    client.update_csv(path, "AME", "A.DEU", tidy=tidy)
+    fake.tables["AME"] = _forecasts(2)
+    client.update_csv(path, "AME", "A.DEU", tidy=tidy, lookback_days=days)
+    stored = pd.read_csv(path)
+    assert set(stored["value" if tidy else "obs_value"]) == {2.0}
+    assert fake.data_calls()[-1][1]["startPeriod"] == stored["date"].min()[:10]
+    assert len(fake.data_calls()) == 2
+
+
+def test_update_csv_forecasts_new_to_the_file(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path
+) -> None:
+    """This function checks that a file whose forecast years have passed is read in full by a new edition."""
+    path = tmp_path / "gdp.csv"
+    fake.tables["AME"] = _forecasts(1, ahead=0)
+    client.update_csv(path, "AME", "A.DEU")
+    fake.tables["AME"] = _forecasts(2, ahead=0) + _rows(
+        "AME.A.DEU", {str(pd.Timestamp.now().year + 1): 2.0}
+    )
+    client.update_csv(path, "AME", "A.DEU")
+    assert set(pd.read_csv(path)["obs_value"]) == {2.0}
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+@pytest.mark.parametrize("content", [None, "", "\n", "date,value,unit\n"])
+def test_update_csv_first_run_ignores_updated_after(
+    client: EcbClient, tmp_path: Path, content: str | None, *, tidy: bool
+) -> None:
+    """This function checks that the full extract is written when no rows are stored, not only the changes."""
+    path = tmp_path / "usd.csv"
+    if content is not None:
+        path.write_text(content, "utf-8")
+    key = "D.USD.EUR.SP00.A"
+    delta = client.update_csv(path, "EXR", key, updated_after="2026-11-01", tidy=tidy)
+    assert len(delta) == 3
+    assert len(pd.read_csv(path)) == 3
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+@pytest.mark.parametrize("start", [None, "2020"])
+def test_update_csv_after_an_empty_export(
+    client: EcbClient, fake: FakeEcb, tmp_path: Path, start: str | None, *, tidy: bool
+) -> None:
+    """This function checks that a file without rows, as an empty export leaves it, is a first run."""
+    path = tmp_path / "usd.csv"
+    key = "D.USD.EUR.SP00.A"
+    full, fake.answers[f"data/EXR/{key}"] = fake.answers[f"data/EXR/{key}"], ""
+    client.to_csv(path, "EXR", key, tidy=tidy)
+    empty = path.read_bytes()
+    assert client.update_csv(path, "EXR", key, start=start, tidy=tidy).empty
+    assert path.read_bytes() == empty
+    fake.answers[f"data/EXR/{key}"] = full
+    assert len(client.new_observations(path, "EXR", key, tidy=tidy)) == 3
+    assert len(client.update_csv(path, "EXR", key, start=start, tidy=tidy)) == 3
+    assert len(pd.read_csv(path)) == 3
 
 
 def test_update_csv_refuses_other_columns(client: EcbClient, tmp_path: Path) -> None:

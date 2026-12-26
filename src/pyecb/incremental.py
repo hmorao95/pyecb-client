@@ -25,6 +25,7 @@ from pyecb.frames import (
     _PERIOD,  # For the period column
     _VALUE,  # For the value column
     _dimension_columns,  # For an extract's dimension columns
+    _growth,  # For the rows whose unit is not that of the level
 )
 
 if TYPE_CHECKING:
@@ -42,8 +43,63 @@ _TIDY_VALUES = ("value", "unit")
 # Days re-fetched before the earliest last stored date on an update: the ECB
 # revises monthly and quarterly series (HICP, MFI rates, balance of payments)
 # over the following year or two, and two years of a daily series is only
-# about 500 rows per series.
+# about 500 rows per series. Every 365 days count as one calendar year (see
+# _lookback_start).
 _LOOKBACK_DAYS = 730
+
+# In a key for several series, a dimension with more codes than this keeps the
+# caller's own key part, so that the address stays short.
+_MAX_CODES = 30
+
+
+def _holds_rows(path: Path) -> bool:
+    """
+    This function tells whether a CSV holds at least one row.
+
+    An export without observations leaves a file with a line break, or with a
+    header alone (tidy); neither is a stored extract.
+
+    Args:
+        path (Path): The CSV.
+
+    Returns:
+        bool: False for a missing file, an empty one and a header alone.
+    """
+    if not path.exists():
+        return False
+    try:
+        return not pd.read_csv(path, nrows=1, dtype=str).empty
+    except pd.errors.EmptyDataError:
+        return False
+
+
+def _stored_rows(path: Path, *, tidy: bool) -> pd.DataFrame:
+    """
+    This function reads a stored extract as text and checks its shape.
+
+    Args:
+        path (Path): The stored CSV.
+        tidy (bool): Whether the extract is in the tidy shape.
+
+    Returns:
+        pd.DataFrame: The rows; only empty cells are missing (``NA`` is a
+        code, Namibia).
+    """
+    stored = pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""])
+    return _checked(stored, path, tidy=tidy)
+
+
+def _dates(stored: pd.DataFrame) -> pd.Series:
+    """
+    This function reads the dates of a stored extract.
+
+    Args:
+        stored (pd.DataFrame): The rows, their dates as text.
+
+    Returns:
+        pd.Series: The dates (missing where a row has none).
+    """
+    return pd.to_datetime(stored[_DATE], format="ISO8601")
 
 
 def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
@@ -52,7 +108,14 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
 
     Each series' last stored date is found (by ``key`` in the long shape, by
     the dimensions in the tidy one); the earliest of them, less ``days``, is
-    the start, so a series that lags the others is re-read too.
+    the start, so a series that lags the others is re-read too. Every 365
+    days go back one calendar year: the ECB leaves out a period that starts
+    before the day asked for, so 730 days before 2025-01-01 (2 January 2023,
+    as 2024 was a leap year) would leave out the year 2023.
+
+    A file with a date later than today holds forecasts. A new edition can revise
+    them together with the years before, so the start is the first stored date,
+    whatever ``days`` is.
 
     Args:
         path (Path): The stored CSV (it exists and is not empty).
@@ -72,17 +135,122 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     if days < 0:
         msg = f"lookback_days must be zero or more, got {days!r}."
         raise ValueError(msg)
-    stored = _checked(pd.read_csv(path, dtype=str), path, tidy=tidy)
+    stored = _stored_rows(path, tidy=tidy)
     series = (
         [c for c in stored.columns if c not in {_DATE, *_TIDY_VALUES}]
         if tidy
         else [_KEY]
     )
-    dates = pd.to_datetime(stored[_DATE], format="ISO8601")
+    dates = _dates(stored)
     last = dates.groupby([stored[c].fillna("") for c in series]).max().dropna()
     if last.empty:
         return None
-    return (last.min() - pd.Timedelta(days=days)).date()
+    if last.max() > pd.Timestamp.now().normalize():
+        return dates.min().date()
+    years, rest = divmod(int(days), 365)
+    return (last.min() - pd.DateOffset(years=years, days=rest)).date()
+
+
+def _cut_short(stored: pd.DataFrame, live: pd.DataFrame, *, tidy: bool) -> list[str]:
+    """
+    This function lists the fetched series that need more than the look-back window (or the changes).
+
+    Those are the series that the file does not hold, and, in a file without
+    forecasts, the series that now come with some (see
+    :func:`_lookback_start`).
+
+    Args:
+        stored (pd.DataFrame): The stored rows (see :func:`_stored_rows`).
+        live (pd.DataFrame): The fetched rows, in the long shape, without
+            deletions and the ``action`` column.
+        tidy (bool): Whether the extract is in the tidy shape.
+
+    Returns:
+        list[str]: Their keys, with the dataflow. Empty when the file has
+        other columns (``update_frame`` refuses it).
+    """
+    columns = _dimension_columns(live) if tidy else [_KEY]
+    expected = {*columns, _DATE, *_TIDY_VALUES} if tidy else set(live.columns)
+    if set(stored.columns) != expected:
+        return []
+    known = stored[columns].fillna("").drop_duplicates()
+    held = set(map(tuple, known.to_numpy()))
+    today = pd.Timestamp.now().normalize()
+    ahead: set[str] = set()
+    if not (_dates(stored) > today).any():
+        ahead = set(live.loc[live[_DATE] > today, _KEY])
+    series = live.drop_duplicates(_KEY)
+    codes = map(tuple, series[columns].fillna("").to_numpy())
+    return [
+        key
+        for key, name in zip(series[_KEY], codes, strict=True)
+        if name not in held or key in ahead
+    ]
+
+
+def _series_key(series: Sequence[str], asked: str) -> str:
+    """
+    This function builds one key that asks for several series.
+
+    Args:
+        series (Sequence[str]): Their keys, with the dataflow
+            (``HICP.M.PT``).
+        asked (str): The caller's key, which matches them all.
+
+    Returns:
+        str: The codes of each dimension joined by ``+``, or the caller's key
+        part for more than ``_MAX_CODES`` codes. It can match other series
+        too.
+    """
+    codes = zip(*(key.split(".")[1:] for key in series), strict=True)
+    return ".".join(
+        "+".join(sorted(set(part))) if len(set(part)) <= _MAX_CODES else own
+        for part, own in zip(codes, asked.split("."), strict=True)
+    )
+
+
+def _without_growth_units(
+    path: Path, fresh: pd.DataFrame, *, named: bool
+) -> pd.DataFrame:
+    """
+    This function adds the stored growth rates that have the unit of the level, without it.
+
+    Version 0.4.0 gave them that unit (``EUR tens``). Without this, a tidy file
+    would keep it in the rows before the look-back window.
+
+    Args:
+        path (Path): The stored CSV.
+        fresh (pd.DataFrame): The fetched tidy rows (not empty).
+        named (bool): Whether the dataflow has the attribute ``UNIT``. A stored
+            unit can then be the ECB's own, so only the series that come
+            without one in ``fresh`` are corrected.
+
+    Returns:
+        pd.DataFrame: ``fresh``, with the corrected rows it does not hold.
+    """
+    if not {"transformation", "unit_measure"} <= set(fresh.columns):
+        return fresh
+    prior = read_existing(path, fresh, _numeric(_TIDY_VALUES))
+    if set(prior.columns) != set(fresh.columns):  # update_frame refuses the file
+        return fresh
+    keys, _ = _key_value(fresh, tidy=True)
+    dims = [c for c in keys if c != _DATE]
+    unit = prior["unit"].astype("string").fillna("").str.split(" ").str[0]
+    wrong = prior[_growth(prior) & unit.eq(prior["unit_measure"]).fillna(value=False)]
+    if named:
+        bare = fresh.loc[fresh["unit"].isna(), dims].drop_duplicates()
+        known = set(map(tuple, bare.to_numpy()))
+        wrong = wrong[[tuple(codes) in known for codes in wrong[dims].to_numpy()]]
+    if wrong.empty:
+        return fresh
+    right = wrong.assign(date=_dates(wrong), unit=None)
+    right = right[list(fresh.columns)].astype(fresh.dtypes.to_dict())
+    rows = pd.concat([right, fresh], ignore_index=True)
+    return (
+        rows.drop_duplicates(keys, keep="last")
+        .sort_values(keys, kind="stable")
+        .reset_index(drop=True)
+    )
 
 
 def _apply_update(

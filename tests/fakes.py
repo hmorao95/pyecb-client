@@ -20,6 +20,7 @@ import requests  # For the response type the fake mimics
 
 from pyecb import (
     EcbClient,  # For the client built on a fake session
+    parse_period,  # For applying a request's start
 )
 
 if TYPE_CHECKING:
@@ -47,6 +48,22 @@ _DATA = {
 }
 
 
+def _rows(key: str, values: dict[str, float], attributes: str = "A") -> list[str]:
+    """
+    This function writes one made-up series as ``csvdata`` rows.
+
+    Args:
+        key (str): The series key with the dataflow, such as ``HICP.M.PT``.
+        values (dict[str, float]): Period label to value.
+        attributes (str): The attribute cells, joined by commas.
+
+    Returns:
+        list[str]: One row per observation.
+    """
+    codes = ",".join(key.split(".")[1:])
+    return [f"{key},{codes},{p},{v},{attributes}" for p, v in values.items()]
+
+
 # --------------------------------------------------------------------------- #
 # A fake ECB service
 # --------------------------------------------------------------------------- #
@@ -57,11 +74,38 @@ class FakeEcb:
         """This method sets up the fake."""
         self.answers: dict[str, str] = {k: _load(v) for k, v in _DATA.items()}
         self.updated = _load("exr_updated.csv")
+        # Whole dataflows, each a header and its rows (see _rows), answered as
+        # the service does: the key and startPeriod select the rows. ``deltas``
+        # holds their updatedAfter answers.
+        self.tables: dict[str, list[str]] = {}
+        self.deltas: dict[str, list[str]] = {}
         self.calls: list[tuple[str, dict[str, str]]] = []
 
     def data_calls(self) -> list[tuple[str, dict[str, str]]]:
         """This method returns the data requests so far."""
         return [(p, q) for p, q in self.calls if p.startswith("data/")]
+
+    def _select(self, path: str, query: dict[str, str]) -> str:
+        """This method answers a data request from ``tables`` (or ``deltas``)."""
+        _, flow, *rest = path.split("/")
+        source = self.deltas if "updatedAfter" in query else self.tables
+        header, *rows = source[flow]
+        parts = [p.split("+") if p else [] for p in rest[0].split(".")] if rest else []
+        since = query.get("startPeriod")
+        place = header.split(",").index("TIME_PERIOD")
+        found = [
+            row
+            for row in rows
+            if all(
+                not wanted or code in wanted
+                for wanted, code in zip(parts, row.split(",")[1:], strict=False)
+            )
+            and (
+                since is None
+                or parse_period(row.split(",")[place]) >= parse_period(since)
+            )
+        ]
+        return "\n".join([header, *found]) + "\n" if found else ""
 
     def request(self, path: str, params: Any = (), *, missing_ok: bool = False) -> str:
         """This method answers one request like the service would."""
@@ -73,12 +117,12 @@ class FakeEcb:
             if query["references"] == "descendants":
                 return _load("structure_exr.xml")
             return _load("structure_exr_children.xml")
+        if path.startswith("data/") and path.split("/")[1] in self.tables:
+            return self._select(path, query)
         if "updatedAfter" in query and path == "data/EXR/D.USD.EUR.SP00.A":
             return self.updated
-        if path in self.answers:
-            return self.answers[path]
-        if missing_ok:
-            return ""
+        if missing_ok or path in self.answers:
+            return self.answers.get(path, "")
         msg = f"ECB API error (HTTP 404) for {path}: No results found."
         raise RuntimeError(msg)
 

@@ -105,7 +105,7 @@ def _dims(value: str | None) -> dict[str, str] | None:
         dict[str, str] | None: Dimension id to its key part, or ``None``.
 
     Raises:
-        ValueError: If a pair has no ``=``.
+        ValueError: If a pair has no ``=``, or a dimension is named twice.
     """
     if value is None:
         return None
@@ -117,7 +117,15 @@ def _dims(value: str | None) -> dict[str, str] | None:
         if not sep:
             msg = f"--dims takes DIMENSION=CODE pairs separated by ';', got {part!r}."
             raise ValueError(msg)
-        pairs[name.strip()] = codes.strip()
+        name, codes = name.strip(), codes.strip()
+        given = {known.upper(): value for known, value in pairs.items()}
+        if (first := given.get(name.upper())) is not None:
+            msg = (
+                f"--dims names {name.upper()} twice; join several codes with '+': "
+                f"{name.upper()}={first}+{codes}."
+            )
+            raise ValueError(msg)
+        pairs[name] = codes
     return pairs
 
 
@@ -335,9 +343,10 @@ class _Cli:
             end (str | None): Inclusive last period.
             dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
             updated_after (str | None): Fetch only the changes after this
-                timestamp (deletions included) instead of the look-back window.
+                timestamp (deletions included) instead of the look-back window;
+                without effect on the first run.
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
+                series' last stored dates; every 365 are one calendar year.
             tidy (bool): Keep the CSV in the tidy long shape.
 
         Returns:

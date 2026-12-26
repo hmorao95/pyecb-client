@@ -7,6 +7,88 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_csv` fetches a series that is new to the file from the file's first
+  date. Since 0.1.0 it got the look-back window only (two years by default),
+  without a warning: a country or an area that the ECB adds under a key with a
+  wildcard, or a code added to the key. With `updated_after` it got only the
+  latest changes. This takes one more request, on the run in which the series
+  appears. With a `start` of your own, the start is kept and a warning names
+  the series it cuts. A new series that ended before the look-back window is
+  still not noticed.
+
+  **Files to complete:** files kept with a wildcard, or whose key has grown,
+  and updated without `start`. Rows missed by an earlier version are not added
+  on their own, as the file already holds the series: run `update_csv` once with
+  the file's first date as `start`.
+- `update_csv` re-reads the whole file when it holds forecasts (dates later than
+  today). Since 0.1.0 the two years were counted back from the last forecast, so
+  in AMECO (`AME`), which reaches two years ahead, no completed year was read
+  again and old values stayed next to new forecasts. It stays one request.
+
+  **Files to fetch again:** none by hand. The next `update_csv` without `start`
+  reads an `AME` file in full. A file always updated with a `start` of your own
+  needs one run with the file's first date as `start`.
+- The look-back of `update_csv` goes back by calendar years: every 365 days are
+  one. Since 0.1.0 it started one day late when it crossed a 29 February, and
+  the ECB leaves out a period that starts before the day asked for. For annual
+  data that end in 2025 the request started on 2 January 2023, and the year 2023
+  was not read again; for quarterly and monthly data it was the oldest quarter or
+  month of the two years.
+
+  **Files to repair:** the next `update_csv` reads the year 2023 again in an
+  annual file that still ends in 2025. In other files updated across a 29
+  February one period can lack a revision: run `update_csv` once with an earlier
+  `start`, such as `start="2022"`.
+- `update_csv` with `updated_after` writes the full extract when the file does
+  not exist yet, as documented. Since 0.1.0 it wrote only the changes after that
+  time, and later runs added no more than two years.
+
+  **Files to complete:** any CSV first created by a call with `updated_after`
+  (`--updated-after`): run `update_csv` once with `start` at the beginning of the
+  data, or delete the file and fetch it again.
+- In the tidy shape, growth rates and contributions to growth no longer have the
+  unit of the level they are computed from. Version 0.4.0 gave the growth of
+  GDP the unit `EUR tens`, that of employment `PS` (persons) and that of house
+  prices `IX` (index), in dataflows without `UNIT` such as `MNA` and `RESR`.
+  Their `unit` is `<NA>` again, as before 0.4.0: the ECB's answer does not say
+  per cent. The values were right, and so are the units of levels, averages,
+  cumulated sums and differences.
+
+  **Files with the wrong unit:** tidy files of growth rates written or updated
+  with 0.4.0. The next `update_csv` clears the unit in every stored row, and
+  returns those rows as revised. Fetch other saved files again.
+- `series`, `series_info`, `update_csv`, the writers and `info` work for every
+  series of a dataflow with three dimensions, such as `EST` (the euro short-term
+  rate). They failed with HTTP 404, as the key of two dots was read as a step to
+  the parent folder.
+- A `start` in the future is asked for. It returned an empty frame without a
+  request, although `AME` holds forecasts for the next years. An empty frame
+  still comes back when the ECB rejects such a start (HTTP 400).
+
+  **Files to fetch again:** extracts of `AME` made with a `start` in the future
+  are empty.
+- A CSV without rows, as an export without observations leaves it, counts as no
+  file in `update_csv` and `new_observations`. They stopped with
+  `EmptyDataError`, or with `SchemaChangeError` for a tidy one.
+- `updated_after` reads a year given as a number (`2025`) as that year; it was
+  read as 1 January 1970, which asks for every change. A day that can be read
+  two ways, such as `01/11/2026` (read as 11 January, while `30/11/2026` was 30
+  November), raises a `ValueError`, and so does any other number. If such a day
+  was read as a later one than you meant (`05/01/2026` as 1 May), the file
+  missed changes: update it once more with the date written year first.
+- `--dims` with a dimension named twice (`CURRENCY=USD;CURRENCY=JPY`) is an
+  error. Only the last code was asked for; the form for several is
+  `CURRENCY=USD+JPY`.
+
+  **Files to fetch again:** files made with such a command lack the other codes.
+
+### Changed
+
+- The development lock file moves to wrapkit 0.11.8. The supported range is the
+  same (`wrapkit>=0.11,<0.12`).
+
 ## [0.4.0] - 2026-12-24
 
 ### Fixed

@@ -73,6 +73,8 @@ from wrapkit.log import package_logger  # For the package logger
 
 from pyecb.frames import (
     _ACTION,  # For the action column
+    _DATE,  # For the date column
+    _KEY,  # For the key column
     _deleted,  # For deletions
     _live,  # For live rows
     _read_csv,  # For reading answers
@@ -84,9 +86,15 @@ from pyecb.incremental import (
     _LOOKBACK_DAYS,  # For the default look-back window
     _apply_update,  # For merging an update into a CSV
     _checked,  # For checking a stored extract's shape
+    _cut_short,  # For the series that need more than the look-back window
+    _dates,  # For a stored extract's first date
+    _holds_rows,  # For telling a stored extract from an empty export
     _key_value,  # For an extract's key and compared columns
     _lookback_start,  # For where a look-back re-fetch starts
     _numeric,  # For the value columns read as numbers
+    _series_key,  # For asking for several series at once
+    _stored_rows,  # For reading a stored extract
+    _without_growth_units,  # For stored growth rates with a wrong unit
 )
 from pyecb.keys import (
     _AGENCY,  # For the ECB agency id
@@ -151,6 +159,10 @@ _NO_SERIES = "No Series was returned"
 # The package logger. As a library it only emits records; the NullHandler keeps
 # them silent until an application (or the CLI) attaches a handler.
 _log = package_logger(_PACKAGE)
+
+
+class _RejectedQueryError(RuntimeError):
+    """This class is the error for a query that the service rejects with HTTP 400."""
 
 
 # --------------------------------------------------------------------------- #
@@ -245,6 +257,7 @@ class EcbClient(BaseClient):
             label (str): The path, for the message.
 
         Raises:
+            _RejectedQueryError: If the service answers with HTTP 400.
             RuntimeError: If the service answers with another HTTP error.
         """
         if resp.status_code < 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
@@ -253,6 +266,8 @@ class EcbClient(BaseClient):
         if resp.status_code == 404 and detail.startswith(_NO_SERIES):  # ruff: ignore[magic-value-comparison] - HTTP 404
             return
         msg = f"ECB API error (HTTP {resp.status_code}) for {label}: {detail}"
+        if resp.status_code == 400:  # ruff: ignore[magic-value-comparison] - HTTP 400
+            raise _RejectedQueryError(msg)
         raise RuntimeError(msg)
 
     def _request(
@@ -484,6 +499,8 @@ class EcbClient(BaseClient):
 
         Raises:
             ValueError: For a bad bound, a start after the end or a bad count.
+            _RejectedQueryError: If the service rejects the query (HTTP 400)
+                and the start is not in the future.
         """
         ref = _flow_ref(flow)
         lo, hi = _bound(start, "start"), _bound(end, "end")
@@ -492,12 +509,9 @@ class EcbClient(BaseClient):
             msg = f"start={start!r} is after end={end!r}."
             raise ValueError(msg)
         text_key = self._key(ref, key)
-        if lo and parse_period(lo) > pd.Timestamp.now().normalize():
-            # The service answers a start in the future with HTTP 400.
-            _log.info(
-                "%s/%s: start %s is in the future; nothing to fetch", ref, text_key, lo
-            )
-            return pd.DataFrame()
+        # "." and ".." (every series of two or three dimensions) are steps to
+        # another folder in an address; without a key the service sends them all.
+        path = f"data/{ref}" if text_key in {".", ".."} else f"data/{ref}/{text_key}"
         params = [("format", "csvdata")]
         for name, value in (
             ("startPeriod", lo),
@@ -512,7 +526,18 @@ class EcbClient(BaseClient):
         ):
             if value is not None:
                 params.append((name, value))
-        text = self._request(f"data/{ref}/{text_key}", params, missing_ok=True)
+        try:
+            text = self._request(path, params, missing_ok=True)
+        except _RejectedQueryError:
+            if lo is None or parse_period(lo) <= pd.Timestamp.now().normalize():
+                raise
+            # So does the service answer a start in the future in a dataflow
+            # without forecasts.
+            _log.info(
+                "%s: rejected; read as no observations, as start %s is in the future",
+                path, lo,
+            )  # fmt: skip
+            return pd.DataFrame()
         frame = _read_csv(text) if detail == "nodata" else _typed(text)
         _log.info(
             "%s/%s: fetched %d rows", ref, text_key or "(all)", len(frame)
@@ -583,7 +608,9 @@ class EcbClient(BaseClient):
         ``tidy=True`` returns the long shape shared with the other wrappers:
         ``date``, the key's dimensions, ``value`` and ``unit`` (``UNIT``, or
         ``UNIT_MEASURE`` in the dataflows that have that instead, with
-        ``UNIT_MULT`` folded in: ``EUR millions``).
+        ``UNIT_MULT`` folded in: ``EUR millions``). Growth rates and
+        contributions to growth in the latter have no ``unit``: the code there
+        is that of the level.
 
         A query that matches nothing returns an empty frame. Both period
         bounds are inclusive and take the ECB's labels for the series'
@@ -785,11 +812,13 @@ class EcbClient(BaseClient):
         :meth:`series` and returns the rows whose key (series key and date; in
         the tidy shape the dimensions and date) is not in ``existing``, plus,
         with ``include_revisions``, rows whose values have since changed. Pass
-        ``start`` or ``updated_after`` to limit the fetch.
+        ``start`` or ``updated_after`` to limit the fetch; a series that is not
+        in ``existing`` then comes without its earlier rows.
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract (long or
-                tidy), or a path to its CSV (a missing file counts as empty).
+                tidy), or a path to its CSV (a missing file, or one without
+                rows, counts as empty).
             flow (str): The dataflow id.
             key (KeySpec): The key.
             include_revisions (bool): Also return revised rows.
@@ -805,6 +834,8 @@ class EcbClient(BaseClient):
         if fresh.empty:
             return fresh
         keys, values = _key_value(fresh, tidy=tidy)
+        if isinstance(existing, (str, Path)) and not _holds_rows(Path(existing)):
+            existing = pd.DataFrame()
         prior = read_existing(existing, fresh, _numeric(values))
         if len(prior.columns):  # an empty DataFrame() means nothing stored yet
             source = (
@@ -832,31 +863,47 @@ class EcbClient(BaseClient):
         """
         This method incrementally updates a CSV with new and revised observations.
 
-        On the first run the full extract is written. Later runs re-fetch a
-        look-back window: from ``lookback_days`` (730 by default) before the
-        earliest of the series' last stored dates, so every series is
-        re-read over the stretch where the ECB still revises monthly and
-        quarterly data. The rows are upserted on the key (series key and
-        date; in the tidy shape the dimensions and date): new rows are
-        appended, changed values overwrite stale ones, and stored history
-        is kept. An unchanged file is left untouched. An explicit ``start``
-        replaces the look-back. Use the same key and filters on every run.
-        The update is wrapkit's ``update_frame``: the file is sorted by the
-        key and has the same bytes on every run, and a stored file with
-        other columns raises ``wrapkit.incremental.SchemaChangeError``.
+        On the first run (no file, or one without rows) the full extract is
+        written. Later runs re-fetch a look-back window: from
+        ``lookback_days`` (730 by default) before the earliest of the series'
+        last stored dates, so every series is re-read over the stretch where
+        the ECB still revises monthly and quarterly data. A file that holds
+        forecasts (dates later than today) is re-read from its first date,
+        since a new edition can revise all of it. A series that the file does not
+        hold yet, such as a country the ECB added since, is fetched from the
+        file's first date (one more request). The rows are upserted on the key
+        (series key and date; in the tidy shape the dimensions and date): new
+        rows are appended, changed values overwrite stale ones, and stored
+        history is kept. An unchanged file is left untouched. An explicit
+        ``start`` is kept in every case; a warning in the log names the new
+        series it cuts. Use the same key and filters on every run. The update
+        is wrapkit's ``update_frame``: the file is sorted by the key and has
+        the same bytes on every run, and a stored file with other columns
+        raises ``wrapkit.incremental.SchemaChangeError``.
 
-        With ``updated_after`` the run asks the ECB instead for what changed
-        after that time (``updatedAfter``), and also removes the observations
-        the ECB reports as deleted; a plain re-fetch cannot see deletions.
+        A new series is noticed by its values in the look-back window. One
+        that ended before the window is not, and nothing says so: after
+        widening the key, run once with the file's first date as ``start``.
+
+        With ``updated_after`` a later run asks the ECB instead for what
+        changed after that time (``updatedAfter``), and also removes the
+        observations the ECB reports as deleted; a plain re-fetch cannot see
+        deletions. On the first run it has no effect.
+
+        In a tidy file of version 0.4.0, growth rates have the unit of the
+        level they are computed from (``EUR tens``); the next run clears it in
+        every stored row.
 
         Args:
             path (str | Path): CSV to create or update in place.
             flow (str): The dataflow id.
             key (KeySpec): The key.
             updated_after (str | dt.date | None): Fetch only the changes after
-                this time, deletions included, instead of the look-back window.
+                this time, deletions included, instead of the look-back window
+                (not on the first run).
             lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
+                series' last stored dates (not for a file with forecasts);
+                every 365 days are one calendar year.
             **kwargs (Any): Further :meth:`series` arguments (``start``,
                 ``end``, ``tidy``, ...); not ``wide``.
 
@@ -868,18 +915,106 @@ class EcbClient(BaseClient):
         tidy = bool(kwargs.get("tidy"))
         _no_wide(kwargs)
         options = {k: v for k, v in kwargs.items() if k not in {"tidy", "as_polars"}}
-        stored = path.exists() and path.stat().st_size > 0
-        if stored and updated_after is None and options.get("start") is None:
+        stored = _holds_rows(path)
+        if not stored and updated_after is not None:
+            _log.info(
+                "%s holds no rows yet: fetching the full extract, not only the "
+                "changes after %s",
+                path, updated_after,
+            )  # fmt: skip
+            updated_after = None
+        chosen = options.get("start") is not None
+        if stored and updated_after is None and not chosen:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
         long = self.series(flow, key, updated_after=updated_after, **options)
+        if stored:
+            long = self._completed(
+                path, flow, key, long, options, tidy=tidy, chosen=chosen
+            )
         live = _live(long).drop(columns=_ACTION, errors="ignore")
         deleted = _deleted(long)
         fresh = _to_tidy(live) if tidy else live
         gone = _to_tidy(deleted) if tidy else deleted
-        if not stored and fresh.empty:
-            _log.info("Nothing to write to %s", path)
-            return fresh
+        if not stored:
+            if fresh.empty:
+                _log.info("Nothing to write to %s", path)
+                return fresh
+            path.unlink(missing_ok=True)  # an empty export, whatever its header
+        elif tidy and not fresh.empty:
+            fresh = _without_growth_units(path, fresh, named="unit" in live.columns)
         return _apply_update(path, fresh, gone, tidy=tidy)
+
+    def _completed(
+        self,
+        path: Path,
+        flow: str,
+        key: KeySpec,
+        long: pd.DataFrame,
+        options: Mapping[str, Any],
+        *,
+        tidy: bool,
+        chosen: bool,
+    ) -> pd.DataFrame:
+        """
+        This method adds the earlier rows of series that a later run fetched only in part.
+
+        The look-back window, and an ``updatedAfter`` answer, are meant for
+        series already stored. The others (see :func:`_cut_short`) are fetched
+        from the file's first date, with one request for all of them.
+
+        Args:
+            path (Path): The stored CSV.
+            flow (str): The dataflow.
+            key (KeySpec): The key.
+            long (pd.DataFrame): The rows fetched, in the long shape.
+            options (Mapping[str, Any]): The :meth:`series` arguments they were
+                fetched with, without ``updated_after``.
+            tidy (bool): Whether the file is in the tidy shape.
+            chosen (bool): Whether the caller chose the start. It is then
+                kept, and a warning names the series it cuts.
+
+        Returns:
+            pd.DataFrame: ``long``, with the whole period of those series.
+        """
+        live = _live(long).drop(columns=_ACTION, errors="ignore")
+        if live.empty:
+            return long
+        stored = _stored_rows(path, tidy=tidy)
+        first, label = _dates(stored).min(), _bound(options.get("start"), "start")
+        if pd.isna(first) or (label and parse_period(label) <= first):
+            return long
+        series = _cut_short(stored, live, tidy=tidy)
+        if not series:
+            return long
+        asked = _series_key(series, self._key(flow, key))
+        if chosen:
+            _log.warning(
+                "Series or forecasts new to %s: %s. The start you gave leaves out "
+                "their earlier rows; update once with start='%s' to read them",
+                path, asked, first.date(),
+            )  # fmt: skip
+            return long
+        _log.info(
+            "Series or forecasts new to %s, fetched from %s: %s",
+            path, first.date(), asked,
+        )  # fmt: skip
+        whole: pd.DataFrame = self.series(
+            flow, asked, **{**options, "start": first.date()}
+        )
+        if whole.empty:
+            _log.warning(
+                "Series or forecasts new to %s have only their latest rows, as the "
+                "ECB sent nothing for %s alone; update once with start='%s' to "
+                "complete them",
+                path, asked, first.date(),
+            )  # fmt: skip
+            return long
+        rows = pd.concat([long, whole[whole[_KEY].isin(series)]], ignore_index=True)
+        return (
+            rows.drop_duplicates([_KEY, _DATE], keep="last")
+            .sort_values([_KEY, _DATE], kind="stable")
+            .reset_index(drop=True)
+        )
 
 
 def _count(value: int | None, name: str) -> str | None:
@@ -941,8 +1076,7 @@ def _error_text(resp: requests.Response) -> str:
         if resp.status_code == 400:  # ruff: ignore[magic-value-comparison] - HTTP 400
             return (
                 "the query was rejected; check the number of dimensions in the "
-                "key, the codes and the period formats (a start in the future "
-                "is rejected too)"
+                "key, the codes and the period formats"
             )
         return resp.text.strip()[:200] or resp.reason or "no details"
     if isinstance(body, dict):
