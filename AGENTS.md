@@ -74,7 +74,9 @@ What stays here:
 - the `csvdata` reader and typing (`_typed`);
 - the wide and tidy reshapes and the unit label (`_unit_label`);
 - the incremental update: a look-back re-fetch by default (`_lookback_start`,
-  `_LOOKBACK_DAYS`), or an explicit `updatedAfter` delta with deletions;
+  `_LOOKBACK_DAYS`), or an explicit `updatedAfter` delta with deletions, and
+  the second request for series that are new to the file (`_cut_short`,
+  `EcbClient._completed`);
 - the ECB error messages and the CLI commands.
 
 ## Setup
@@ -167,6 +169,11 @@ Checked live in November 2026 with small, sequential requests.
   alternatives. Long runs of dots are fine (`X...........Z` works).
 - **The number of dimensions in the key must match the DSD exactly.** Too few
   or too many give a 400.
+- **A key of two dots is a path step.** `requests` turns `data/EST/..` (every
+  series of three dimensions) into `data/`, which gives a 404. The client
+  leaves out a key of one or two dots: `data/EST` returns every series (live,
+  2026-12-25). The data structures `ECB_EST1`, `ECB_EON1` and `ECB_EFS1` have
+  three dimensions, none has two.
 - Codes keep their leading zeros (`ICP_ITEM=000000`). `NA` is a real code
   (Namibia), so only empty cells are read as missing.
 - `KEY` in `csvdata` is `FLOW.dim1.dim2...`, so the number of dimensions is
@@ -186,8 +193,10 @@ Checked live in November 2026 with small, sequential requests.
 
 - `startPeriod`/`endPeriod` take the same syntax. A coarse bound covers its
   period: `endPeriod=2025` returned 2025-Q4.
-- **A `startPeriod` after today (even tomorrow) gives a 400.** The client
-  returns an empty frame without asking.
+- **A `startPeriod` after today (even tomorrow) gave a 400** in November 2026
+  (the dataflow was not noted). AMECO (`AME`), which holds forecasts, answered
+  `startPeriod=2027` with 2027 and 2028 (live, 2026-12-25). So the client asks,
+  and reads a 400 to a start in the future as no observations.
 - A start after the last observation but not in the future gives 200 with an
   empty body. So does an end before the first observation.
 
@@ -208,6 +217,12 @@ Checked live in November 2026 with small, sequential requests.
   next to the attribute `UNIT_MULT` (live, 2026-12-23). The tidy `unit` falls
   back on it, but only when the answer has `UNIT_MULT` (`detail=dataonly` does
   not, and the code alone would hide the multiplier).
+- For growth rates and contributions to growth, `UNIT_MEASURE` and `UNIT_MULT`
+  describe the level, not the value: `EUR` and `1` for GDP growth in per cent,
+  `PS` (persons) for employment growth (`MNA`), `IX` for house-price growth
+  (`RESR`; live, 2026-12-25). The tidy `unit` is left missing for the
+  `TRANSFORMATION` codes that begin with `F` or `G`, and `ACR` and `C4G`
+  (`_GROWTH`). Averages, cumulated sums and differences keep the unit.
 - `OBS_COM` can hold long quoted text with commas. The ICP dataflow's
   November 2025 comment announces its replacement by `HICP` in February 2026.
   `ICP` stops at 2025-12; `HICP` (DSD `ECB_ICP3`, with a `DATA_PROVIDER`
@@ -231,6 +246,18 @@ Checked live in November 2026 with small, sequential requests.
   and quarterly data, and costs about 500 rows per daily series.
 - It never uses the file's modification time. A copy, restore, checkout,
   sync or hand edit resets that time and would hide revisions.
+- A file with dates later than today holds forecasts (`AME` reaches two years
+  ahead) and is re-read from its first date: each edition can revise the past
+  years too. The same goes for a series that brings forecasts to a file
+  without any.
+- A series that the file does not hold is fetched from the file's first date,
+  in a second request with a key for the new series only. It is noticed by its
+  rows in the window (or in the `updatedAfter` answer), so a new series that
+  ended earlier is missed.
+- A file without rows (an empty export: a line break, or a tidy header) counts
+  as no file, and a first run ignores `updated_after`.
+- Files of 0.4.0 have the level's unit on growth rates; `_without_growth_units`
+  clears it in every stored row, so that no series has two units.
 - `updatedAfter` runs only when the caller passes `updated_after`. Only that
   path sees `Delete` actions, so only it removes rows; a plain re-fetch has
   no `ACTION` column.
@@ -249,9 +276,9 @@ Checked live in November 2026 with small, sequential requests.
   - **406:** an unsupported representation.
 - **400 is an HTML page** from the CDN (myracloud), "Your access has been
   blocked due to security concerns". It covers a wrong number of key
-  dimensions, a bad period or a future start. Access is not actually blocked:
-  the next request works. The client replaces the page with a hint. When
-  you get one, check the number of key dimensions first.
+  dimensions, a bad period or a future start (see Periods). Access is not
+  actually blocked: the next request works. The client replaces the page with
+  a hint. When you get one, check the number of key dimensions first.
 - The status-codes page also lists 304 (with `If-Modified-Since`), 500, 501
   (an unimplemented SDMX feature) and 503.
 - Limits: none documented (help pages and robots.txt re-read 2026-12-05)

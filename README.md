@@ -43,7 +43,8 @@ the service's habits for you:
   unhelpful answer to a malformed query with a hint.
 - Exports to CSV/Excel/Parquet/JSON. It keeps a CSV current by re-fetching
   a two-year look-back window, or the service's `updatedAfter` delta
-  (which includes deletions).
+  (which includes deletions). A series that is new to the file gets its whole
+  history.
 - Keeps to one request per second and retries throttled or failed calls.
   Nothing is cached: every call goes to the service, and nothing is written
   to disk unless you export it.
@@ -149,6 +150,9 @@ a value may be a code, `"USD+JPY"`, a list or `None`.
 `start` and `end` take the same labels (or a `datetime.date`); both are
 inclusive, and a coarser label covers its whole period: `end="2025"` includes
 2025-Q4 and 2025-12-31. `parse_period(label)` does the conversion on its own.
+A `start` in the future gives the forecasts in `AME` (AMECO, the European
+Commission's annual database), and an empty frame when the ECB has nothing for
+it.
 
 ### Units
 
@@ -161,7 +165,11 @@ folds the two together: `EUR millions`, `PCPA`, `USD`. `ecb.codes(flow,
 Some dataflows, such as the balance of payments (`BPS`) and the national
 accounts (`MNA`), have no `UNIT`: the unit is the key's dimension
 `UNIT_MEASURE`. The tidy `unit` then uses that code, also with the multiplier,
-and `ecb.codes(flow, "unit_measure")` names it.
+and `ecb.codes(flow, "unit_measure")` names it. Growth rates and contributions
+to growth in these dataflows (`transformation` codes that begin with `F` or
+`G`, such as `GY` for growth over one year, and `ACR` and `C4G`) have no `unit`:
+there `UNIT_MEASURE` is that of the level, for example `EUR` for the growth of
+GDP, and nothing in the answer says per cent.
 
 ### Dataflows worth knowing
 
@@ -209,7 +217,7 @@ gives smaller answers.
 | `date` | the period start (`datetime64[ns]`) |
 | the key's dimensions | `freq`, `currency`, `currency_denom`, ... (string) |
 | `value` | float |
-| `unit` | `UNIT`, or else `UNIT_MEASURE`, with `UNIT_MULT` folded in (`EUR millions`); `<NA>` without a unit, and with `attributes=False`, which leaves out the multiplier |
+| `unit` | `UNIT`, or else `UNIT_MEASURE`, with `UNIT_MULT` folded in (`EUR millions`); `<NA>` without a unit, for growth rates that have only `UNIT_MEASURE`, and with `attributes=False`, which leaves out the multiplier |
 
 Rows are sorted by the dimensions, then date.
 
@@ -222,18 +230,32 @@ returns a `polars.DataFrame` in any shape.
 
 `update_csv(path, flow, key, ...)` keeps a CSV of the long or tidy shape.
 
-- The first run writes the full extract (from `start`, if given).
+- The first run writes the full extract (from `start`, if given), also with
+  `updated_after`. A file without rows, as an empty export leaves it, counts as
+  no file.
 - Later runs re-fetch a look-back window. It starts `lookback_days` (730 by
   default) before the earliest of the series' last stored dates, so a series
   that lags the others is re-read too. Two years covers the revisions the ECB
   makes to monthly and quarterly data (HICP, MFI rates, balance of payments);
   for a daily series it is about 500 rows per series. Pass `start` to choose
   the window yourself, or a larger `lookback_days` for older revisions.
+- A file that holds forecasts (`AME`, for example) is re-read from its first
+  stored date, whatever `lookback_days` is: a new edition can revise the
+  forecasts and the years before them. Forecasts are dates later than today. An
+  explicit `start` still wins, and then the years before it stay as they are.
+- A series that is new in the answer (a country the ECB added, a code added to
+  the key) is read from the file's first stored date, in a second request. If you
+  chose `start` yourself, it is kept and a warning in the log names the series
+  it cuts. A new series that ended before the look-back window is not noticed,
+  and nothing says so: after widening the key, run once with the file's first
+  date as `start`.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
-- With `updated_after=...` a run instead asks the ECB only for what changed
-  after that time (`updatedAfter`) and also removes the observations the ECB
-  reports as deleted. A plain re-fetch cannot see deletions.
+- With `updated_after=...` a later run instead asks the ECB only for what
+  changed after that time (`updatedAfter`) and also removes the observations the
+  ECB reports as deleted. A plain re-fetch cannot see deletions. It takes a
+  date, a timestamp, a period label or text such as `2026-11-01T12:00`; a day
+  that can be read two ways, such as `01/11/2026`, raises a `ValueError`.
 - The update is wrapkit's `update_frame` (the deletions are removed before
   it): the file is sorted by the key and has the same bytes on every run. A
   stored file with other columns raises `wrapkit.incremental.SchemaChangeError`
@@ -289,9 +311,10 @@ dataflow is a large download: narrow it with a key, `start` or `last_n`.
 ## Errors
 
 The service answers a malformed query (wrong number of key dimensions, a bad
-period, a start in the future) with HTTP 400. Its body is an HTML "access
-blocked" page, so the error message gives a hint instead of repeating it. A
-`start` in the future returns an empty frame without asking.
+period) with HTTP 400. Its body is an HTML "access blocked" page, so the error
+message gives a hint instead of repeating it. It can answer a `start` in the
+future with HTTP 400 as well (`AME`, which holds forecasts, answers it with
+data); the client then returns an empty frame, not an error.
 
 ## Command line
 
@@ -314,7 +337,8 @@ uv run pyecb-client update-csv hicp.csv HICP M.U2.N.000000.4D0.ANR --tidy --look
 uv run pyecb-client update-csv usd.csv EXR D.USD.EUR.SP00.A --updated-after 2026-11-01
 ```
 
-`--dims` takes `DIMENSION=CODE` pairs separated by `;`. Printed long frames
+`--dims` takes `DIMENSION=CODE` pairs separated by `;`. A dimension named twice
+is an error; join its codes with `+`. Printed long frames
 show the key, period, value, status, unit and title; `--out` writes every
 column and picks the format from the suffix (`.csv`, `.xlsx`, `.parquet`,
 `.json`). A failed command prints a one-line `Error: ...` and exits with
